@@ -1,0 +1,55 @@
+[project]
+name = "offivelle-cluster"
+version = "0.0.1"
+description = "Offivelle Cluster: run AI privately on the Macs you own, one Mac or several working as one"
+readme = "README.md"
+license = "AGPL-3.0-only"
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic>=2.8.0",
+    "cryptography>=50.0.2",
+    "ddgs>=9.16.1",
+    "fastapi>=0.162.5",
+    "httpx>=0.28.1",
+    "huggingface-hub>=2.4.0",
+    "keyring>=25.7.0",
+    "mcp>=2.3.0",
+    "pypdf>=7.0.1",
+    "python-multipart>=0.0.33",
+    "segno>=1.6.6",
+    "trafilatura>=2.3.1",
+    "uvicorn>=0.30",
+]
+
+[project.scripts]
+cluster = "orchard.cli:main"
+orchard = "orchard.cli:main"  # the name before Offivelle Cluster
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/orchard"]
+
+# The fast-link unlock, the menu-bar icon and its guide ship inside the package, so a normal
+# install (the one-line installer) has them too. orchard.kit finds them.
+[tool.hatch.build.targets.wheel.force-include]
+"spikes/rdma_install.sh" = "orchard/_kit/spikes/rdma_install.sh"
+"spikes/rdma_undo.sh" = "orchard/_kit/spikes/rdma_undo.sh"
+"spikes/rdma_dryrun.sh" = "orchard/_kit/spikes/rdma_dryrun.sh"
+"spikes/rdma_helper_cmd.c" = "orchard/_kit/spikes/rdma_helper_cmd.c"
+"rdma-unlock/build.sh" = "orchard/_kit/rdma-unlock/build.sh"
+"rdma-unlock/kext" = "orchard/_kit/rdma-unlock/kext"
+"menubar/build.sh" = "orchard/_kit/menubar/build.sh"
+"menubar/OffivelleClusterMenu.swift" = "orchard/_kit/menubar/OffivelleClusterMenu.swift"
+"menubar/AppIcon.icns" = "orchard/_kit/menubar/AppIcon.icns"
+"menubar/menubarTemplate.png" = "orchard/_kit/menubar/menubarTemplate.png"
+"menubar/menubarTemplate@2x.png" = "orchard/_kit/menubar/menubarTemplate@2x.png"
+"docs/tb4-rdma-unlock.md" = "orchard/_kit/docs/tb4-rdma-unlock.md"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

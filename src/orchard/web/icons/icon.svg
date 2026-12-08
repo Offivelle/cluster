@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>Offivelle Cluster</title>
+  <defs>
+    <linearGradient id="ofv-night" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b313d"/><stop offset="1" stop-color="#0f1116"/></linearGradient>
+    <linearGradient id="ofv-sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity=".16"/><stop offset=".45" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="ofv-gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe09a"/><stop offset=".55" stop-color="#f2bd57"/><stop offset="1" stop-color="#d98e2f"/></linearGradient>
+    <linearGradient id="ofv-spill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f2bd57" stop-opacity=".55"/><stop offset="1" stop-color="#f2bd57" stop-opacity="0"/></linearGradient>
+    <clipPath id="ofv-shape"><rect width="1024" height="1024" rx="230"/></clipPath>
+  </defs>
+  <g clip-path="url(#ofv-shape)">
+    <rect width="1024" height="1024" fill="url(#ofv-night)"/>
+    <rect width="1024" height="1024" fill="url(#ofv-sheen)"/>
+    <polygon points="375,776 649,776 860,969 164,969" fill="url(#ofv-spill)"/>
+    <path d="M353 776V398a159 159 0 0 1 318 0V776Z" fill="#2c313c"/>
+    <path d="M378 776V398a134 134 0 0 1 268 0V776Z" fill="url(#ofv-gold)"/>
+    <!-- A small robot instead of the person: antenna, a square head with two lit eyes, a body. -->
+    <g fill="#1a1d24">
+      <rect x="509" y="512" width="6" height="26" rx="3"/>
+      <circle cx="512" cy="510" r="9"/>
+      <rect x="470" y="536" width="84" height="68" rx="18"/>
+      <rect x="461" y="560" width="9" height="22" rx="4"/>
+      <rect x="554" y="560" width="9" height="22" rx="4"/>
+      <rect x="503" y="604" width="18" height="12" rx="3"/>
+      <path d="M462 776V640a24 24 0 0 1 24-24h52a24 24 0 0 1 24 24V776Z"/>
+    </g>
+    <g fill="#f2bd57">
+      <circle cx="494" cy="569" r="9"/>
+      <circle cx="530" cy="569" r="9"/>
+      <rect x="497" y="588" width="30" height="5" rx="2.5"/>
+    </g>
+    <rect x="124" y="773" width="776" height="6" rx="3" fill="#ffffff" fill-opacity=".09"/>
+  </g>
+  <rect x="2" y="2" width="1020" height="1020" rx="228" fill="none" stroke="#ffffff" stroke-opacity=".1" stroke-width="4"/>
+</svg>

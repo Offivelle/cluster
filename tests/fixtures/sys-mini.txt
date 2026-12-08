@@ -1,0 +1,61 @@
+Mac16,11
+Apple M4 Pro
+25769803776
+8
+4
+0
+27.2
+---
+enabled
+---
+hca_id:	rdma_en2
+	transport:			Thunderbolt (100)
+	node_guid:			80b6:df9d:fffa:ac05
+	sys_image_guid:			0000:0000:0000:0000
+	vendor_id:			0x0000
+	vendor_part_id:			0
+	hw_ver:				0x0
+	phys_port_cnt:			1
+		port:	1
+			state:			PORT_DOWN (1)
+			max_mtu:		4096 (5)
+			active_mtu:		4096 (5)
+			sm_lid:			1
+			port_lid:		1
+			port_lmc:		0x00
+			link_layer:		Thunderbolt
+
+hca_id:	rdma_en3
+	transport:			Thunderbolt (100)
+	node_guid:			81b6:df9d:fffa:ac05
+	sys_image_guid:			0000:0000:0000:0000
+	vendor_id:			0x0000
+	vendor_part_id:			0
+	hw_ver:				0x0
+	phys_port_cnt:			1
+		port:	1
+			state:			PORT_DOWN (1)
+			max_mtu:		4096 (5)
+			active_mtu:		4096 (5)
+			sm_lid:			2
+			port_lid:		2
+			port_lmc:		0x00
+			link_layer:		Thunderbolt
+
+hca_id:	rdma_en4
+	transport:			Thunderbolt (100)
+	node_guid:			82b6:df9d:fffa:ac05
+	sys_image_guid:			0000:0000:0000:0000
+	vendor_id:			0x0000
+	vendor_part_id:			0
+	hw_ver:				0x0
+	phys_port_cnt:			1
+		port:	1
+			state:			PORT_DOWN (1)
+			max_mtu:		4096 (5)
+			active_mtu:		4096 (5)
+			sm_lid:			3
+			port_lid:		3
+			port_lmc:		0x00
+			link_layer:		Thunderbolt
+

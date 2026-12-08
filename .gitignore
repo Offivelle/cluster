@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+node_modules/
+.remember/
+.superpowers/
+.DS_Store
+.engines/
+spikes/results/
+rdma-unlock/build/
+
+# Private research and notes: kept on this Mac, never in the public project
+reports/
+research_notes/
+.private-words

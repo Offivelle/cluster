@@ -1,0 +1,35 @@
+
+Hardware Port: Ethernet
+Device: en0
+Ethernet Address: 02:00:00:00:00:23
+
+Hardware Port: Ethernet Adapter (en5)
+Device: en5
+Ethernet Address: 02:00:00:00:00:10
+
+Hardware Port: Ethernet Adapter (en6)
+Device: en6
+Ethernet Address: 02:00:00:00:00:11
+
+Hardware Port: Ethernet Adapter (en7)
+Device: en7
+Ethernet Address: 02:00:00:00:00:12
+
+Hardware Port: Wi-Fi
+Device: en1
+Ethernet Address: 02:00:00:00:00:22
+
+Hardware Port: Thunderbolt 1
+Device: en2
+Ethernet Address: 02:00:00:00:00:03
+
+Hardware Port: Thunderbolt 2
+Device: en3
+Ethernet Address: 02:00:00:00:00:04
+
+Hardware Port: Thunderbolt 3
+Device: en4
+Ethernet Address: 02:00:00:00:00:05
+
+VLAN Configurations
+===================
