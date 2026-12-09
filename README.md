@@ -107,7 +107,7 @@ are kept).
 On the Mac itself, logged in at its screen:
 
 ```
-sh install.sh            # or: sh install.sh /Volumes/BigDrive/Models
+sh install.sh            # or: sh install.sh --models-folder /Volumes/BigDrive/Models
 ```
 
 It installs [uv](https://docs.astral.sh/uv/) if needed, installs Offivelle Cluster, creates the

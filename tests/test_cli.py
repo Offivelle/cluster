@@ -213,6 +213,35 @@ def _setup(monkeypatch, tmp_path, *extra):
     return cli.cmd_setup(args), seen
 
 
+def _setup_without_folder(monkeypatch, tmp_path, stores):
+    from orchard import config
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    monkeypatch.setenv("ORCHARD_CONFIG_DIR", str(tmp_path / "config"))
+    for folder in stores:
+        folder.mkdir(parents=True)
+        config.add_store(folder)
+    from orchard import cli
+    from orchard.daemon import service
+    monkeypatch.setattr(cli, "install_engine", lambda which: True)
+    monkeypatch.setattr(service, "install", lambda program: None)
+    monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **kw: None)
+    return cli.cmd_setup(cli.build_parser().parse_args(["setup"])), config.load()["stores"]
+
+
+def test_setup_again_keeps_the_models_folder_the_mac_already_has(monkeypatch, tmp_path):
+    big = tmp_path / "BigDrive" / "Models"
+    code, stores = _setup_without_folder(monkeypatch, tmp_path, [big])
+    assert code == 0 and stores == [str(big)]
+    assert not (tmp_path / "home" / "Models").exists()
+
+
+def test_setup_on_a_new_mac_keeps_models_in_the_home_folder(monkeypatch, tmp_path):
+    code, stores = _setup_without_folder(monkeypatch, tmp_path, [])
+    home_models = (tmp_path / "home" / "Models").resolve()
+    assert code == 0 and stores == [str(home_models)] and home_models.is_dir()
+
+
 def test_setup_installs_everything_and_opens_set_up(monkeypatch, tmp_path):
     code, seen = _setup(monkeypatch, tmp_path)
     assert code == 0 and seen["engines"] == ["all"] and seen["joined"] is None

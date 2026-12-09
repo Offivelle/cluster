@@ -17,7 +17,7 @@ set -eu
 SITE="${ORCHARD_SITE:-https://offivelle.com/cluster}"
 join_url=""
 join_key=""
-models="$HOME/Models"
+models=""  # a new Mac gets ~/Models; running this again keeps the folder it has
 while [ $# -gt 0 ]; do
   case "$1" in
     --join) join_url="${2:?--join needs the address and the key}"; join_key="${3:?--join needs the key too}"; shift 3 ;;
@@ -37,8 +37,8 @@ major=$(sw_vers -productVersion | cut -d. -f1)
 # link builds a small helper. A fresh Mac lacks them; macOS installs them from its own window.
 if ! xcode-select -p >/dev/null 2>&1; then
   xcode-select --install >/dev/null 2>&1 || true
-  stop "this Mac first needs Apple's developer tools (free, about 1 GB). A macOS window has opened:
-click Install, wait for it to finish (a few minutes), then paste the same line again."
+  stop "this Mac first needs Apple's Command Line Tools (free developer tools, about 1 GB).
+A macOS window has opened: click Install, wait for it to finish (a few minutes), then run this install again."
 fi
 
 export PATH="$HOME/.local/bin:$PATH"
@@ -74,7 +74,8 @@ uv tool install --force --python 3.12 "$source" || stop "uv could not install Of
 uv tool update-shell >/dev/null 2>&1 || true  # so 'cluster' works in new Terminal windows
 
 say "Setting up: engines and tools (about 4 GB, a few minutes), then the background service"
-set -- setup --models-folder "$models"
+set -- setup
+[ -n "$models" ] && set -- "$@" --models-folder "$models"
 [ -n "$join_url" ] && set -- "$@" --join "$join_url" --key "$join_key"
 "$HOME/.local/bin/cluster" "$@"
 

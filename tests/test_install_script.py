@@ -57,7 +57,7 @@ def test_one_line_install_gets_the_latest_orchard_and_sets_everything_up(tmp_pat
     assert result.returncode == 0, result.stdout + result.stderr
     install = [line for line in log.splitlines() if line.startswith("uv tool install")]
     assert install and install[0].endswith(WHEEL) and "--force" in install[0]
-    assert "cluster setup --models-folder" in log and "--join" not in log
+    assert "cluster setup" in log and "--join" not in log
 
 
 def test_the_add_a_mac_line_installs_and_joins(tmp_path):
@@ -99,7 +99,9 @@ def test_the_page_and_the_installer_point_at_the_same_site():
 
 def test_without_apples_developer_tools_it_opens_their_installer_and_stops_cleanly(tmp_path):
     result, log = run(tmp_path, site_files=site_with_wheel(), dev_tools=False)
-    assert result.returncode == 1 and "developer tools" in result.stdout
+    # Offivelle Bots shows its own help when the message names Apple's "Command Line Tools".
+    assert result.returncode == 1 and "Command Line Tools" in result.stdout
+    assert "run this install again" in result.stdout
     assert "xcode-select --install" in log and "uv tool install" not in log
 
 
@@ -126,3 +128,17 @@ def test_a_release_with_the_old_name_is_refused(tmp_path):
              "orchard_mlx-0.0.1-py3-none-any.whl": data}
     result, log = run(tmp_path, site_files=files)
     assert result.returncode == 1 and "Offivelle Cluster could not be installed" in result.stdout
+
+
+def test_running_it_again_to_update_names_no_models_folder(tmp_path):
+    # The Mac keeps the models folder it already has; setup picks ~/Models only on a new Mac.
+    result, log = run(tmp_path, site_files=site_with_wheel())
+    assert result.returncode == 0, result.stdout + result.stderr
+    setup = [line for line in log.splitlines() if line.startswith("cluster setup")]
+    assert setup == ["cluster setup"]
+
+
+def test_a_models_folder_can_be_chosen(tmp_path):
+    result, log = run(tmp_path, "--models-folder", "/Volumes/BigDrive/Models", site_files=site_with_wheel())
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "cluster setup --models-folder /Volumes/BigDrive/Models" in log

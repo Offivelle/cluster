@@ -224,14 +224,18 @@ def cmd_engine(args: argparse.Namespace) -> int:
 def cmd_setup(args: argparse.Namespace) -> int:
     from orchard.daemon import service
 
-    folder = Path(args.models_folder).expanduser().resolve()
-    try:
-        scanner.init_store(folder)
-    except OSError as err:
-        print(f"cluster: {err}", file=sys.stderr)
-        return 1
-    config.add_store(folder)
-    print(f"Models will be kept in {folder}")
+    kept = config.load()["stores"]
+    if args.models_folder or not kept:  # a new Mac, or a folder asked for; an update keeps its folders
+        folder = Path(args.models_folder or Path.home() / "Models").expanduser().resolve()
+        try:
+            scanner.init_store(folder)
+        except OSError as err:
+            print(f"cluster: {err}", file=sys.stderr)
+            return 1
+        config.add_store(folder)
+        print(f"Models will be kept in {folder}")
+    else:
+        print(f"Models stay in {', '.join(kept)}")
     if not args.skip_engines and not install_engine("all"):
         return 1
     service.install(Path(sys.executable).parent / "cluster")
@@ -459,7 +463,7 @@ def build_parser() -> argparse.ArgumentParser:
     eng.set_defaults(func=cmd_engine)
 
     setup = commands.add_parser("setup", help="set up this Mac: model folder, engines, background service")
-    setup.add_argument("--models-folder", default=str(Path.home() / "Models"))
+    setup.add_argument("--models-folder", help="where models are kept (a new Mac: ~/Models; an update keeps its folders)")
     setup.add_argument("--skip-engines", action="store_true")
     setup.add_argument("--join", metavar="URL", help="also join the Mac at this address (from its Add a Mac line)")
     setup.add_argument("--key", help="that Mac's key, for --join")
