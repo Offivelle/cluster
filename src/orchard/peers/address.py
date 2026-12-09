@@ -19,13 +19,14 @@ from urllib.parse import urlsplit, urlunsplit
 _HEAD_START = 0.25
 
 # A Mac that is switched off: macOS can take 5 s to give up on its name, and remembers that only
-# for a few seconds. So a name lookup gets a short limit, and a Mac that did not answer is
-# reported as off at once for a while (apps such as Offivelle Bots wait only 1.5 s for the model
-# list), while a check in the background notices when it is back.
+# for a few seconds. So a name lookup gets a short limit, and once a Mac did not answer it is
+# reported as off at once (apps such as Offivelle Bots wait only 1.5 s for the model list), while
+# a check in the background, at most every few seconds, notices when it is back.
 _LOOKUP_LIMIT = 1.0
-_DOWN_FOR = 30.0
+_RECHECK_EVERY = 5.0
 _down: dict[str, float] = {}  # url -> when it last did not answer (time.monotonic)
 _rechecks: dict[str, asyncio.Task] = {}
+_rechecked: dict[str, float] = {}  # url -> when its last background check started
 
 
 def _rank(addr: str) -> int:
@@ -174,11 +175,14 @@ async def route(url: str, timeout: float = 2.0) -> tuple[str, str] | None:
     """Rewrite ``url`` to the best reachable address of its host.
 
     Returns the rewritten URL and the original ``host:port`` for the Host header,
-    or None when no address answers. A Mac that did not answer recently gets None at once,
-    and is checked again in the background.
+    or None when no address answers. A Mac that did not answer gets None at once from then on,
+    and is checked again in the background until it answers.
     """
-    if time.monotonic() - _down.get(url, float("-inf")) < _DOWN_FOR:
-        if url not in _rechecks or _rechecks[url].done():
+    if url in _down:
+        now = time.monotonic()
+        running = url in _rechecks and not _rechecks[url].done()
+        if not running and now - _rechecked.get(url, float("-inf")) >= _RECHECK_EVERY:
+            _rechecked[url] = now
             _rechecks[url] = asyncio.get_running_loop().create_task(_route_and_remember(url, timeout))
         return None
     return await _route_and_remember(url, timeout)

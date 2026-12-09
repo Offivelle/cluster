@@ -1,6 +1,6 @@
 [project]
 name = "offivelle-cluster"
-version = "0.0.2"
+version = "0.0.3"
 description = "Offivelle Cluster: run AI privately on the Macs you own, one Mac or several working as one"
 readme = "README.md"
 license = "AGPL-3.0-only"

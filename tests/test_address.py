@@ -78,9 +78,11 @@ def test_a_link_local_address_counts_only_over_a_thunderbolt_port():
 
 @pytest.fixture
 def fresh_memory():
-    address._down.clear()
+    for memory in (address._down, address._rechecked, address._rechecks):
+        memory.clear()
     yield
-    address._down.clear()
+    for memory in (address._down, address._rechecked, address._rechecks):
+        memory.clear()
 
 
 def _timed_route(url, timeout):
@@ -124,3 +126,25 @@ def test_a_mac_that_comes_back_is_found_again(listener, fresh_memory):
 
     first, second = asyncio.run(twice())
     assert first is None and second == (url, f"127.0.0.1:{listener}")
+
+
+def test_a_mac_that_stays_off_is_still_answered_at_once_much_later(monkeypatch, fresh_memory):
+    import time
+    address._down["http://switched-off-mac.local:9"] = time.monotonic() - 3600  # off for an hour
+    _slow_lookup(monkeypatch)
+    found, seconds = _timed_route("http://switched-off-mac.local:9", 0.3)
+    assert found is None and seconds < 0.2
+
+
+def test_a_switched_off_mac_is_checked_again_at_most_every_few_seconds(monkeypatch, fresh_memory):
+    import time
+    lookups = []
+    monkeypatch.setattr(address, "resolve", lambda host: lookups.append(host) or [])
+    address._down["http://switched-off-mac.local:9"] = time.monotonic()
+
+    async def asked_often():
+        for _ in range(5):
+            assert await address.route("http://switched-off-mac.local:9", timeout=0.3) is None
+            await asyncio.sleep(0.05)
+    asyncio.run(asked_often())
+    assert len(lookups) == 1
