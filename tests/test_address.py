@@ -70,3 +70,57 @@ def test_a_link_local_address_counts_only_over_a_thunderbolt_port():
     assert not address.over_the_cable("169.254.7.7", interface_of=lambda a: "en1", cable_interfaces=cable)  # Wi-Fi
     assert not address.over_the_cable("169.254.7.7", interface_of=lambda a: None, cable_interfaces=cable)
     assert address.over_the_cable("100.101.1.1", interface_of=lambda a: "utun3", cable_interfaces=cable)  # Tailscale: judged elsewhere
+
+
+# A Mac that is switched off: macOS can take 5 s to give up on its name, and remembers that only
+# for a few seconds. Apps such as Offivelle Bots wait 1.5 s for the model list, so Cluster must
+# answer from what it knows and check the missing Mac in the background.
+
+@pytest.fixture
+def fresh_memory():
+    address._down.clear()
+    yield
+    address._down.clear()
+
+
+def _timed_route(url, timeout):
+    """route() and how long it took, measured inside the loop (as the running app sees it)."""
+    import time
+
+    async def go():
+        started = time.monotonic()
+        found = await address.route(url, timeout=timeout)
+        return found, time.monotonic() - started
+    return asyncio.run(go())
+
+
+def _slow_lookup(monkeypatch, seconds=3.0):
+    import time
+    monkeypatch.setattr(address, "resolve", lambda host: time.sleep(seconds) or ["127.0.0.1"])
+
+
+def test_a_slow_name_lookup_gives_up_quickly(monkeypatch, fresh_memory):
+    _slow_lookup(monkeypatch)
+    found, seconds = _timed_route("http://switched-off-mac.local:9", 0.3)
+    assert found is None and seconds < 1.5
+
+
+def test_a_mac_that_did_not_answer_is_reported_off_at_once(monkeypatch, fresh_memory):
+    assert asyncio.run(address.route("http://192.0.2.1:9", timeout=0.3)) is None
+    _slow_lookup(monkeypatch)
+    found, seconds = _timed_route("http://192.0.2.1:9", 0.3)
+    assert found is None and seconds < 0.2
+
+
+def test_a_mac_that_comes_back_is_found_again(listener, fresh_memory):
+    import time
+    url = f"http://127.0.0.1:{listener}"
+    address._down[url] = time.monotonic()  # it was off a moment ago
+
+    async def twice():
+        first = await address.route(url, timeout=1.0)  # answered at once from memory...
+        await asyncio.sleep(0.5)  # ...while a check in the background finds it again
+        return first, await address.route(url, timeout=1.0)
+
+    first, second = asyncio.run(twice())
+    assert first is None and second == (url, f"127.0.0.1:{listener}")

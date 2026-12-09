@@ -101,7 +101,7 @@ def install_missing(*, run=subprocess.run, log=print) -> list[str]:
         try:
             install(key, run=run, log=log)
         except (RuntimeError, OSError) as err:
-            log(f"orchard: {err}")
+            log(f"cluster: {err}")
             failed.append(key)
     return failed
 

@@ -12,10 +12,20 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
+import time
 from urllib.parse import urlsplit, urlunsplit
 
 # How long to wait before giving later (slower) candidates a turn.
 _HEAD_START = 0.25
+
+# A Mac that is switched off: macOS can take 5 s to give up on its name, and remembers that only
+# for a few seconds. So a name lookup gets a short limit, and a Mac that did not answer is
+# reported as off at once for a while (apps such as Offivelle Bots wait only 1.5 s for the model
+# list), while a check in the background notices when it is back.
+_LOOKUP_LIMIT = 1.0
+_DOWN_FOR = 30.0
+_down: dict[str, float] = {}  # url -> when it last did not answer (time.monotonic)
+_rechecks: dict[str, asyncio.Task] = {}
 
 
 def _rank(addr: str) -> int:
@@ -164,13 +174,34 @@ async def route(url: str, timeout: float = 2.0) -> tuple[str, str] | None:
     """Rewrite ``url`` to the best reachable address of its host.
 
     Returns the rewritten URL and the original ``host:port`` for the Host header,
-    or None when no address answers.
+    or None when no address answers. A Mac that did not answer recently gets None at once,
+    and is checked again in the background.
     """
+    if time.monotonic() - _down.get(url, float("-inf")) < _DOWN_FOR:
+        if url not in _rechecks or _rechecks[url].done():
+            _rechecks[url] = asyncio.get_running_loop().create_task(_route_and_remember(url, timeout))
+        return None
+    return await _route_and_remember(url, timeout)
+
+
+async def _route_and_remember(url: str, timeout: float) -> tuple[str, str] | None:
+    found = await _route_now(url, timeout)
+    if found is None:
+        _down[url] = time.monotonic()
+    else:
+        _down.pop(url, None)
+    return found
+
+
+async def _route_now(url: str, timeout: float) -> tuple[str, str] | None:
     parts = urlsplit(url)
     if not parts.hostname:
         return None
     port = parts.port or (443 if parts.scheme == "https" else 80)
-    found = await asyncio.to_thread(resolve, parts.hostname)
+    try:
+        found = await asyncio.wait_for(asyncio.to_thread(resolve, parts.hostname), _LOOKUP_LIMIT)
+    except asyncio.TimeoutError:
+        return None
     candidates = [c for c in found if trusted_link(c) and await asyncio.to_thread(over_the_cable, c)]
     chosen = await first_reachable(candidates, port, timeout)
     if chosen is None:

@@ -65,6 +65,13 @@ def test_a_failed_install_does_not_count_and_the_others_still_install(home):
     assert (kits.folder("code") / ".orchard-ok").exists()
 
 
+def test_a_failed_tool_is_reported_under_the_command_name(home):
+    said = []
+    kits.install_missing(run=lambda cmd, **kw: done(1 if "yt-dlp==2026.10.26" in cmd else 0), log=said.append)
+    failure = [line for line in said if "could not be installed" in line]
+    assert failure and failure[0].startswith("cluster: ")
+
+
 def test_a_tool_that_is_not_installed_says_how_to_get_it(home):
     with pytest.raises(RuntimeError, match="Install what is missing"):
         kits.run_tool("video", "video", {"url": "https://example.com"})
