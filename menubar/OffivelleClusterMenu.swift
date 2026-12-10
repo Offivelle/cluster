@@ -146,6 +146,11 @@ final class Status: ObservableObject {
     @Published var message: String?
     @Published var latest: String?                  // newest release on offivelle.com
     @Published var updating = false
+    @Published var canUpdateItself = false          // the service installs releases by itself (0.0.5 and later)
+    @Published var autoUpdate = true                // ... and does so at a quiet moment, unless switched off
+    @Published var updateNote: String?              // why the last automatic update did not happen
+    @Published var measuring: Set<String> = []      // Macs whose cable is being measured
+    @Published var linkResults: [String: (speed: String, advice: String?)] = [:]
     private var pending: (RunState, Date)?         // Start or Stop pressed: show it until it happens
     private var timer: Timer?
     static let base = "http://127.0.0.1:7420"
@@ -179,6 +184,7 @@ final class Status: ObservableObject {
                    let dict = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] {
                     tools = dict.compactMapValues { $0 as? Bool }
                 }
+                readUpdate(try? await Self.get("/api/update"))
             } catch {
                 let installed = Service.installed
                 let loaded = installed ? await Task.detached { Service.loaded }.value : false
@@ -238,6 +244,55 @@ final class Status: ObservableObject {
         }
     }
 
+    /// What the service says about updates. An older service has no /api/update: the menu then updates
+    /// with the one-line installer, as before.
+    func readUpdate(_ raw: Data?) {
+        guard let raw, let dict = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else {
+            canUpdateItself = false
+            return
+        }
+        canUpdateItself = dict["can"] as? Bool ?? false
+        autoUpdate = dict["auto"] as? Bool ?? true
+        if let found = dict["latest"] as? String, latest.map({ newer(found, than: $0) }) ?? true { latest = found }
+        let state = dict["state"] as? String
+        if canUpdateItself { updating = state == "updating" || state == "checking" }
+        updateNote = state == "failed" || state == "waiting" ? dict["message"] as? String : nil
+    }
+
+    func setAutoUpdate(_ on: Bool) {
+        autoUpdate = on
+        Task {
+            let (code, data) = await Self.post("/api/update", ["auto": on], timeout: 20)
+            if code != 200 { message = Self.problem(data, or: "that setting could not be changed") }
+            refresh()
+        }
+    }
+
+    /// How fast the cable to that Mac is: one stream, four at once, and what would make it faster.
+    func measureLink(to mac: NodeEntry) {
+        guard let url = mac.url else { return }
+        measuring.insert(url)
+        Task {
+            let (code, data) = await Self.post("/api/link/measure", ["node": url], timeout: 180)
+            measuring.remove(url)
+            let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            guard code == 200 else {
+                linkResults[url] = (Self.problem(data, or: "The link could not be measured"), nil)
+                return
+            }
+            var speed: [String] = []
+            if let one = dict["one_stream_gbps"] as? Double, let four = dict["four_streams_gbps"] as? Double {
+                speed.append(String(format: "%.1f Gbit/s, %.1f with four streams", one, four))
+            }
+            if let ping = dict["ping_ms"] as? [String: Any], let avg = ping["avg"] as? Double {
+                speed.append(String(format: "%.2f ms", avg))
+            }
+            if let mtu = dict["mtu"] as? Int { speed.append("MTU \(mtu)") }
+            let advice = ((dict["advice"] as? [String]) ?? []).first ?? dict["note"] as? String
+            linkResults[url] = (speed.isEmpty ? "Measured." : speed.joined(separator: " · "), advice)
+        }
+    }
+
     func checkLatest() {
         Task {
             guard let url = URL(string: "https://offivelle.com/cluster/latest.txt"),
@@ -249,9 +304,25 @@ final class Status: ObservableObject {
         }
     }
 
-    /// The same one line as on offivelle.com. It replaces this app at the end, which reopens itself.
+    /// The service fetches the signed release and restarts into it; this menu is replaced and reopens.
+    /// An older service cannot do that: then the same one line as on offivelle.com.
     func updateThisMac() {
         updating = true
+        if canUpdateItself {
+            message = "Updating this Mac: Offivelle Cluster restarts in about a minute."
+            Task {
+                let (_, data) = await Self.post("/api/update/now", [:], timeout: 300)
+                let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                switch dict?["state"] as? String {
+                case "updating": message = dict?["message"] as? String ?? message
+                case "current": updating = false; message = "This Mac already has the newest version."
+                default:
+                    updating = false
+                    message = (dict?["message"] as? String).map { "The update did not start: \($0)" } ?? "The update did not start."
+                }
+            }
+            return
+        }
         message = "Updating this Mac. It takes a few minutes; this menu restarts when it is done."
         let log = Self.updateLog
         Task.detached {
@@ -400,7 +471,9 @@ struct Panel: View {
                     EmptyView()
                 }
                 Spacer()
-                if let latest = status.latest, let version = status.version, newer(latest, than: version) {
+                if status.updating && status.canUpdateItself {
+                    ProgressView().controlSize(.small)
+                } else if let latest = status.latest, let version = status.version, newer(latest, than: version) {
                     if status.updating {
                         ProgressView().controlSize(.small)
                     } else {
@@ -426,6 +499,21 @@ struct Panel: View {
                         if let older = olderNote(mac) {
                             Text(older).font(.system(size: 11.5)).foregroundStyle(Color.ember)
                                 .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let url = mac.url, let result = status.linkResults[url] {
+                            Text(result.speed).font(.system(size: 11.5)).foregroundStyle(Color.cream)
+                            if let advice = result.advice {
+                                Text(advice).font(.system(size: 11)).foregroundStyle(Color.ember)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    Spacer()
+                    if let url = mac.url, mac.reachable {
+                        if status.measuring.contains(url) {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Button("Measure link") { status.measureLink(to: mac) }.buttonStyle(Quiet())
                         }
                     }
                 }
@@ -504,6 +592,15 @@ struct Panel: View {
                     Toggle(tool.label, isOn: Binding(get: { status.tools[tool.key] ?? false },
                                                      set: { status.setTool(tool.key, $0) }))
                         .toggleStyle(.checkbox).font(.system(size: 11.5)).tint(.gold)
+                }
+            }
+            if status.canUpdateItself {
+                Toggle("Install new versions by itself, when no model is busy",
+                       isOn: Binding(get: { status.autoUpdate }, set: { status.setAutoUpdate($0) }))
+                    .toggleStyle(.checkbox).font(.system(size: 11.5)).tint(.gold).padding(.top, 4)
+                if let note = status.updateNote {
+                    Text(note).font(.system(size: 11)).foregroundStyle(Color.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

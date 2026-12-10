@@ -30,11 +30,12 @@ def run(tmp_path, *args, piped=True, arch="arm64", macos="27.2", have_uv=True, s
 out=""; url=""
 while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; -*) shift;; *) url="$1"; shift;; esac; done
 case "$url" in
+  *127.0.0.1:7420*) exit 0 ;;
   *astral.sh*) printf '#!/bin/sh\\nprintf "#!/bin/sh\\\\necho uv \\\\$* >> {log}\\\\n" > {home}/.local/bin/uv; chmod +x {home}/.local/bin/uv\\n' ;;
   *) f={site}/${{url##*/}}; [ -f "$f" ] || exit 22; if [ -n "$out" ]; then cp "$f" "$out"; else cat "$f"; fi ;;
 esac''')
-    if have_uv:
-        stub(home / ".local" / "bin", "uv", f'echo "uv $*" >> {log}')
+    if have_uv:  # as chatty as the real one: none of it may reach the screen
+        stub(home / ".local" / "bin", "uv", f'echo "uv $*" >> {log}; echo "Resolved 52 packages in 1.2s"')
     stub(home / ".local" / "bin", "cluster", f'echo "cluster $*" >> {log}')
     env = {"HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin", "ORCHARD_SITE": "https://site.test/orchard"}
     script = (REPO / "install.sh").read_text()
@@ -42,6 +43,7 @@ esac''')
         result = subprocess.run(["/bin/sh", "-s", "--", *args], input=script, env=env, capture_output=True, text=True)
     else:
         result = subprocess.run(["/bin/sh", str(REPO / "install.sh"), *args], env=env, capture_output=True, text=True)
+    result.install_log = (home / "Library" / "Logs" / "Offivelle Cluster install.log").read_text()
     return result, (log.read_text() if log.exists() else "")
 
 
@@ -56,14 +58,49 @@ def test_one_line_install_gets_the_latest_orchard_and_sets_everything_up(tmp_pat
     result, log = run(tmp_path, site_files=site_with_wheel())
     assert result.returncode == 0, result.stdout + result.stderr
     install = [line for line in log.splitlines() if line.startswith("uv tool install")]
-    assert install and install[0].endswith(WHEEL) and "--force" in install[0]
-    assert "cluster setup" in log and "--join" not in log
+    assert install and install[0].endswith(WHEEL) and "--force" in install[0] and "-q" in install[0]
+    assert "cluster setup --skip-engines --no-open" in log and "join" not in log
+
+
+def test_by_default_it_installs_the_app_only_and_the_engines_are_chosen_later(tmp_path):
+    # No 4 GB in the terminal: the Set up page offers the engines, and they come by themselves
+    # the first time a model needs one.
+    result, log = run(tmp_path, site_files=site_with_wheel())
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "engine install text" not in log and "engine install all" not in log
+    assert "cluster engine install readings" in log  # live readings: about 1 MB
+    assert "GB" not in result.stdout and "Set up page" in result.stdout
+
+
+def test_the_output_is_a_few_clean_lines_and_the_details_go_to_a_log(tmp_path):
+    result, log = run(tmp_path, site_files=site_with_wheel())
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Resolved 52 packages" not in result.stdout and "Resolved 52 packages" in result.install_log
+    ticks = [line for line in result.stdout.splitlines() if line.strip().startswith("✓")]
+    assert [t.strip() for t in ticks] == [
+        "✓ Mac with Apple silicon, macOS 27.2",
+        "✓ Downloaded Offivelle Cluster 0.1.0",
+        "✓ Installed Offivelle Cluster 0.1.0",
+        "✓ Running in the background, and at every login",
+        "✓ Robot icon in the menu bar",
+    ]
+    assert "\033" not in result.stdout and "⠋" not in result.stdout  # no colour or spinner without a Terminal
+
+
+def test_chat_or_everything_installs_engines_after_the_app_is_running(tmp_path):
+    result, log = run(tmp_path, "--chat", site_files=site_with_wheel())
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert log.index("cluster menubar") < log.index("cluster engine install text")
+    result, log = run(tmp_path / "b", "--everything", site_files=site_with_wheel())
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "cluster engine install all" in log
 
 
 def test_the_add_a_mac_line_installs_and_joins(tmp_path):
     result, log = run(tmp_path, "--join", "http://Mini.local:7420", "k123", site_files=site_with_wheel())
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "--join http://Mini.local:7420 --key k123" in log
+    assert "cluster join http://Mini.local:7420 k123" in log
+    assert log.index("cluster setup") < log.index("cluster join")
 
 
 def test_a_download_that_does_not_match_its_checksum_is_refused(tmp_path):
@@ -81,7 +118,7 @@ def test_uv_is_installed_without_asking_when_missing(tmp_path):
 def test_a_checkout_installs_itself(tmp_path):
     result, log = run(tmp_path, piped=False)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert f"uv tool install --force --python 3.12 {REPO}" in log and "latest.txt" not in log
+    assert f"uv tool install -q --force --python 3.12 {REPO}" in log and "latest.txt" not in log
 
 
 def test_intel_macs_and_old_macos_are_told_plainly(tmp_path):
@@ -97,12 +134,14 @@ def test_the_page_and_the_installer_point_at_the_same_site():
     assert f'ORCHARD_SITE:-{release.SITE}' in text
 
 
-def test_without_apples_developer_tools_it_opens_their_installer_and_stops_cleanly(tmp_path):
+def test_apples_developer_tools_are_not_needed(tmp_path):
+    # The menu-bar app ships built and the engines' git and C pieces ship as wheels, so a fresh
+    # Mac installs without them. (Offivelle Bots shows its own help for a message naming them.)
     result, log = run(tmp_path, site_files=site_with_wheel(), dev_tools=False)
-    # Offivelle Bots shows its own help when the message names Apple's "Command Line Tools".
-    assert result.returncode == 1 and "Command Line Tools" in result.stdout
-    assert "run this install again" in result.stdout
-    assert "xcode-select --install" in log and "uv tool install" not in log
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "xcode-select" not in log
+    text = (REPO / "install.sh").read_text().lower()
+    assert "command line tools" not in text and "xcode-select" not in text
 
 
 def test_the_menu_bar_icon_is_started_at_the_end_and_its_failure_is_not_fatal(tmp_path):
@@ -127,7 +166,8 @@ def test_a_release_with_the_old_name_is_refused(tmp_path):
     files = {"latest.txt": f"orchard_mlx-0.0.1-py3-none-any.whl {__import__('hashlib').sha256(data).hexdigest()}\n".encode(),
              "orchard_mlx-0.0.1-py3-none-any.whl": data}
     result, log = run(tmp_path, site_files=files)
-    assert result.returncode == 1 and "Offivelle Cluster could not be installed" in result.stdout
+    assert result.returncode == 1
+    assert result.stdout.strip().splitlines()[-1].startswith("Offivelle Cluster could not be installed")
 
 
 def test_running_it_again_to_update_names_no_models_folder(tmp_path):
@@ -135,10 +175,20 @@ def test_running_it_again_to_update_names_no_models_folder(tmp_path):
     result, log = run(tmp_path, site_files=site_with_wheel())
     assert result.returncode == 0, result.stdout + result.stderr
     setup = [line for line in log.splitlines() if line.startswith("cluster setup")]
-    assert setup == ["cluster setup"]
+    assert setup == ["cluster setup --skip-engines --no-open"]
 
 
 def test_a_models_folder_can_be_chosen(tmp_path):
     result, log = run(tmp_path, "--models-folder", "/Volumes/BigDrive/Models", site_files=site_with_wheel())
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "cluster setup --models-folder /Volumes/BigDrive/Models" in log
+    assert "cluster setup --skip-engines --no-open --models-folder /Volumes/BigDrive/Models" in log
+
+
+def test_an_update_does_not_ask_to_choose_engines_again(tmp_path):
+    engine = tmp_path / "home" / "Library" / "Application Support" / "Offivelle Cluster" / "engines" / "omlx" / "bin" / "omlx"
+    engine.parent.mkdir(parents=True)
+    engine.write_text("#!/bin/sh\n")
+    engine.chmod(0o755)
+    result, log = run(tmp_path, site_files=site_with_wheel())
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "choose what to install" not in result.stdout and "is ready" in result.stdout

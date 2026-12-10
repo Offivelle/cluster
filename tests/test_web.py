@@ -189,9 +189,8 @@ def test_readings_count_as_installed_wherever_macmon_is(client, monkeypatch):
 
 def test_an_install_already_running_is_followed_not_started_twice(client, monkeypatch):
     import threading
-    from orchard import cli
     release = threading.Event()
-    monkeypatch.setattr(cli, "install_engine", lambda which: release.wait(5) or True)
+    monkeypatch.setattr(daemon, "_install_engine", lambda which: release.wait(5) or True)
     first = client.post("/api/setup/engine-install", json={"which": "all"}).json()
     second = client.post("/api/setup/engine-install", json={"which": "all"}).json()
     tools = client.post("/api/tools/kits/install", json={"which": "all"}).json()

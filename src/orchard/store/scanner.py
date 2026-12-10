@@ -150,6 +150,12 @@ def _kind(files: list[Path], path: Path) -> str:
     return "text"
 
 
+def kind_of(path: Path) -> tuple[str, str]:
+    """(kind, format) of the model in ``path``: kind is text, image, listen or speak."""
+    files = _files(path)
+    return _kind(files, path), _classify(files, path)[0]
+
+
 def _is_image_model(files: list[Path], path: Path) -> bool:
     """mflux layout: weights in transformer/ and vae/ folders, no config.json at the top."""
     parts = {f.relative_to(path).parts[0] for f in files

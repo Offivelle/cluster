@@ -27,11 +27,13 @@ older Mac Studio or MacBook Pro, you can join it to a newer Mac at full speed:
    curl -fsSL https://offivelle.com/cluster/install.sh | sh
    ```
 
-   It installs everything without asking questions or for a password: Offivelle Cluster, the chat,
-   picture and voice engines, live readings, llama.cpp and the models' tools (about 4 GB,
-   5 to 15 minutes). Then
-   it starts Offivelle Cluster in the background and opens its **Set up** page in your browser.
-2. On the Set up page, pick a first model (Offivelle Cluster suggests ones that fit your Mac).
+   In about a minute, without questions or a password, it installs Offivelle Cluster, starts it in
+   the background, adds the robot to the menu bar and opens its **Set up** page in your browser.
+   The download is small: the engines come later, when you choose them.
+2. On the Set up page, choose what to install (chat, pictures, the models' tools) and pick a first
+   model (Offivelle Cluster suggests ones that fit your Mac). An engine you skip installs itself the
+   first time a model needs it. To install the chat engine (about 1.4 GB) or everything (about
+   4 GB) straight away instead, add `-s -- --chat` or `-s -- --everything` after `sh`.
 3. **More Macs:** connect them with a Thunderbolt cable. Set up shows one line to paste on
    each new Mac: it installs Offivelle Cluster there and joins it to your first Mac.
 4. **Fast link on a Thunderbolt 4 Mac:** Set up offers it when it applies, and guides you
@@ -39,13 +41,19 @@ older Mac Studio or MacBook Pro, you can join it to a newer Mac at full speed:
 
 **Everyday use: the robot in the menu bar.** After installing, click the robot at the top of the
 screen. It shows whether Offivelle Cluster is running (Start, Stop, Restart), your linked Macs and
-their Thunderbolt link, the models in memory (load or unload one), which tools models may use, and
-**Update** when a new version is out. It opens at every login; the full page is one click away.
+their Thunderbolt link (**Measure link** shows its real speed and what would make it faster), the
+models in memory (load or unload one) and which tools models may use. It opens at every login; the
+full page is one click away.
+
+**Updates install themselves.** Each Mac checks offivelle.com every few hours and installs a new
+version at a quiet moment (never while a model is answering or a download runs). It installs only a
+release signed with Offivelle's key. The menu bar has **Update to …** to do it at once, and a switch
+to turn automatic updates off.
 
 macOS asks whether Offivelle Cluster may **accept incoming connections** and **find devices on your
 local network**. Click Allow for both, or your other Macs cannot reach this one.
 
-Running the same line again updates Offivelle Cluster. From a downloaded copy of this project, run
+Running the same line again also updates Offivelle Cluster. From a downloaded copy of this project, run
 `sh install.sh` in its folder instead. To remove Offivelle Cluster: `cluster uninstall` (your models
 are kept).
 
@@ -53,8 +61,6 @@ are kept).
 
 - A Mac with Apple Silicon (M1 or later) and macOS 14 Sonoma or later. Intel Macs are not
   supported.
-- Apple's Command Line Tools (free). If they are missing, the installer opens Apple's
-  installer for them; run the line again once it is done.
 - Enough memory for the models you want: a 16 GB Mac runs small models; 24 GB or more for
   medium ones (the popular 7 to 14 billion parameter models).
 - For more than one Mac: a Thunderbolt cable between them. Wi-Fi is never used between
@@ -116,7 +122,10 @@ sh install.sh            # or: sh install.sh --models-folder /Volumes/BigDrive/M
 ```
 
 It installs [uv](https://docs.astral.sh/uv/) if needed, installs Offivelle Cluster, creates the
-model folder, installs the engines and tools (about 4 GB) and starts the background service. It never changes network settings and never needs an administrator password.
+model folder and starts the background service and the menu-bar app; `--chat` or `--everything`
+also installs engines. What it did is in `~/Library/Logs/Offivelle Cluster install.log`. It never
+changes network settings and never needs an administrator password or Apple's developer tools: the
+menu-bar app and the chat engine's pieces ship ready built (`scripts/build-parts.sh`).
 
 ## Join more Macs
 
@@ -162,7 +171,9 @@ default puts a model on whichever of your Macs has the most free memory.
   crawling. Both are AGPL programs Offivelle Cluster only talks to; none of their code ships with it.
 - **English voice for reading aloud:** Kokoro needs spaCy's small English model in the engine.
 - **Access from anywhere:** pair your phone through Tailscale. Step by step: [Tailscale guide](docs/tailscale-guide.md), or Settings, Use from anywhere.
-- **Menu-bar app:** the installer adds it; `cluster menubar` puts it back (needs the Xcode command line tools).
+- **Menu-bar app:** the installer adds it; `cluster menubar` puts it back.
+- **Cable speed:** `cluster link` measures each linked Mac (one stream and four at once, round trip)
+  and names the network service whose MTU to raise when that would help.
 
 ## Safety
 

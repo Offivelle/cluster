@@ -10,6 +10,7 @@ node_modules/
 .engines/
 spikes/results/
 rdma-unlock/build/
+src/orchard/_menubar_app/
 
 # Private research and notes: kept on this Mac, never in the public project
 reports/

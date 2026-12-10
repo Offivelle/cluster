@@ -1,8 +1,11 @@
 #!/bin/sh
 # Build "Offivelle Cluster.app" into ./build (needs the Xcode command line tools).
+# Releases ship it built (scripts/release.sh), so people's Macs never run this.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 app="$here/build/Offivelle Cluster.app"
+# The version shown in Finder: the project's own, read from its source when it is there.
+version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$here/../src/orchard/__init__.py" 2>/dev/null || true)
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 # The app icon and the menu-bar robot (black on clear: macOS tints it for light and dark).
@@ -17,7 +20,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>OffivelleClusterMenu</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.0.4</string>
+  <key>CFBundleShortVersionString</key><string>${version:-0}</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>

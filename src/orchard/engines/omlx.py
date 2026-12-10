@@ -20,6 +20,7 @@ import httpx
 
 from orchard import config
 
+# The release installed: engines/parts.py serves it, and its git pieces, as ready wheels.
 PINNED = "omlx @ git+https://github.com/jundot/omlx@v0.7.3"
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -72,6 +73,10 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+class EngineMissing(RuntimeError):
+    """The chat engine is not on this Mac (yet)."""
+
+
 class OmlxEngine:
     """Starts oMLX on first use, keeps its model view current, stops it on exit."""
 
@@ -81,6 +86,7 @@ class OmlxEngine:
         self.binary = binary
         self.key = secrets.token_urlsafe(24)
         self.port = 0
+        self.on_missing = None  # the service sets it: starts installing the engine, returns what to say
         self.process: subprocess.Popen | None = None
         self._lock = threading.Lock()
 
@@ -109,8 +115,9 @@ class OmlxEngine:
             if not self.running():
                 binary = self.binary or find_binary()
                 if binary is None:
-                    raise RuntimeError("the oMLX engine is not installed on this Mac "
-                                       "(run: cluster engine install)")
+                    raise EngineMissing(self.on_missing() if self.on_missing else
+                                        "the oMLX engine is not installed on this Mac "
+                                        "(run: cluster engine install)")
                 self._kill_stale()
                 self.port = _free_port()
                 log = (self.home / "engine.log").open("ab")

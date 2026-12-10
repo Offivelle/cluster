@@ -175,7 +175,7 @@ def test_engine_install_builds_both_engines(home, tmp_path, monkeypatch, capsys)
     monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or type("R", (), {"returncode": 0})())
     assert cli.main(["engine", "install", "all"]) == 0
     flat = [" ".join(c) for c in ran]
-    assert any("omlx[audio] @ git+https://github.com/jundot/omlx@v0.7.3" in f for f in flat)
+    assert any("omlx[audio] @ https://offivelle.com/cluster/parts/omlx-0.7.3-py3-none-any.whl#sha256=" in f for f in flat)
     assert any("mflux==0.24.0" in f for f in flat)
     assert all(str(tmp_path / "config" / "engines") in f for f in flat)
 
@@ -288,6 +288,33 @@ def test_engine_downloads_wait_longer_and_try_twice(monkeypatch, tmp_path):
     assert len(pips) == 2 and all(timeout == "300" for _, timeout in runs)
 
 
+def test_the_chat_engine_installs_from_served_wheels_without_git_or_a_compiler(monkeypatch, tmp_path):
+    # A Mac without Apple's developer tools has no git and no compiler: omlx's git pieces and
+    # the two source-only packages come as ready wheels from the release's parts/ folder.
+    from orchard.engines import parts
+    from orchard.node import metrics
+    monkeypatch.setenv("ORCHARD_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("ORCHARD_SITE", "https://example.test/cluster")
+    monkeypatch.setattr(metrics, "install_macmon", lambda d: None)
+    pips = []
+
+    def run(cmd, **kw):
+        if "pip" in cmd:
+            override = Path(cmd[cmd.index("--override") + 1])
+            pips.append((cmd, override.read_text()))
+        return type("R", (), {"returncode": 0})()
+
+    monkeypatch.setattr(cli.subprocess, "run", run)
+    assert cli.install_engine("text") is True
+    cmd, overrides = pips[0]
+    assert cmd[-1] == f"omlx[audio] @ https://example.test/cluster/parts/{parts.TEXT_ENGINE}#sha256={parts.WHEELS[parts.TEXT_ENGINE]}"
+    assert "git+" not in " ".join(cmd) + overrides
+    for name in ("mlx-lm @", "mlx-vlm @", "mlx-audio[sts,stt,tts] @", "mlx-embeddings @", "webrtcvad @", "docopt @"):
+        assert name + " https://example.test/cluster/parts/" in overrides
+    assert overrides.count("#sha256=") == 6
+    assert set(parts.STANDS_IN.values()) | {parts.TEXT_ENGINE} == set(parts.WHEELS)
+
+
 def test_setup_still_starts_the_service_and_menu_when_an_engine_fails(monkeypatch, tmp_path, capsys):
     from orchard.daemon import service
     started, opened = [], []
@@ -314,3 +341,20 @@ def test_setup_moves_old_folders_before_anything_else(monkeypatch, tmp_path):
     monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **kw: None)
     cli.cmd_setup(cli.build_parser().parse_args(["setup", "--models-folder", str(tmp_path / "Models")]))
     assert order == ["move", "engines", "service"]
+
+
+def test_menubar_installs_the_app_the_release_ships_without_building(home, tmp_path, monkeypatch):
+    # People's Macs have no compiler: the release carries the app ready built.
+    from orchard.daemon import service
+    shipped = tmp_path / "pkg" / "Offivelle Cluster.app"
+    (shipped / "Contents" / "MacOS").mkdir(parents=True)
+    (shipped / "Contents" / "MacOS" / "OffivelleClusterMenu").write_text("binary")
+    monkeypatch.setattr(cli, "prebuilt_menu_app", lambda: shipped)
+    ran, menus = [], []
+    monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or type("R", (), {"returncode": 1})())
+    monkeypatch.setattr(service, "install_menu", lambda app: menus.append(app))
+    assert cli.main(["menubar"]) == 0
+    target = home / "Applications" / "Offivelle Cluster.app"
+    assert (target / "Contents" / "MacOS" / "OffivelleClusterMenu").read_text() == "binary"
+    assert menus == [target]
+    assert not any("build.sh" in " ".join(map(str, c)) for c in ran)

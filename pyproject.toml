@@ -1,6 +1,6 @@
 [project]
 name = "offivelle-cluster"
-version = "0.0.4"
+version = "0.0.5"
 description = "Offivelle Cluster: run AI privately on the Macs you own, one Mac or several working as one"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -30,6 +30,9 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/orchard"]
+# The menu-bar app, built by scripts/release.sh just before the wheel (never kept in git):
+# installing it then needs no compiler. A wheel built without it builds the app at install.
+artifacts = ["src/orchard/_menubar_app/**"]
 
 # The fast-link unlock, the menu-bar icon and its guide ship inside the package, so a normal
 # install (the one-line installer) has them too. orchard.kit finds them.

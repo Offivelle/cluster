@@ -171,7 +171,7 @@ def cmd_join(args: argparse.Namespace) -> int:
 
 
 def install_engine(which: str) -> bool:
-    from orchard.engines import images, omlx
+    from orchard.engines import images, parts
     from orchard.node import metrics
 
     if which in ("readings", "all"):
@@ -183,8 +183,9 @@ def install_engine(which: str) -> bool:
         if which == "readings":
             return True
 
-    packages = {"text": (omlx.PINNED.replace("omlx @", "omlx[audio] @"), "omlx"),
-                "images": (images.PINNED, "mflux")}
+    # The chat engine's git and source-only pieces come as ready wheels with each release
+    # (engines/parts.py), so no Mac needs Apple's developer tools for git or a compiler.
+    packages = {"text": (parts.text_engine(), "omlx"), "images": (images.PINNED, "mflux")}
     for name in (["text", "images"] if which == "all" else [which]):
         package, folder = packages[name]
         target = config.config_dir() / "engines" / folder
@@ -193,7 +194,10 @@ def install_engine(which: str) -> bool:
         # uv gives up on a download after 30 seconds; big packages on a slow line need longer.
         env = {**os.environ, "UV_HTTP_TIMEOUT": os.environ.get("UV_HTTP_TIMEOUT", "300")}
         venv = [config.uv_binary(), "venv", "--allow-existing", "--python", "3.12", str(target)]
-        pip = [config.uv_binary(), "pip", "install", "--python", str(target / "bin" / "python"), package]
+        overrides = target.parent / "parts-overrides.txt"
+        overrides.write_text(parts.overrides())
+        pip = [config.uv_binary(), "pip", "install", "--python", str(target / "bin" / "python"),
+               "--override", str(overrides), package]
         done = subprocess.run(venv, env=env).returncode == 0
         for attempt in range(2 if done else 0):
             done = subprocess.run(pip, env=env).returncode == 0
@@ -261,7 +265,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
         if cmd_join(argparse.Namespace(url=args.join, key=args.key, port=DEFAULT_PORT)) != 0:
             print("Offivelle Cluster is installed, but joining failed. Check the cable, then try again from the "
                   "Set up page, which is opening now.", file=sys.stderr)
-    subprocess.run(["open", f"http://127.0.0.1:{DEFAULT_PORT}/#/setup"])
+    if not args.no_open:
+        subprocess.run(["open", f"http://127.0.0.1:{DEFAULT_PORT}/#/setup"])
     if not engines_ok:
         print("cluster: some engines did not install (a download stopped). Offivelle Cluster is running: "
               "the Set up page has a button to try again.", file=sys.stderr)
@@ -395,19 +400,29 @@ def cmd_rdma_unlock(args: argparse.Namespace) -> int:
     return subprocess.run(["zsh", str(repo / "spikes" / "rdma_install.sh"), "--resign"], cwd=str(repo)).returncode
 
 
+def prebuilt_menu_app() -> Path | None:
+    """The menu-bar app a release carries inside the package (scripts/release.sh puts it there)."""
+    app = Path(__file__).parent / "_menubar_app" / "Offivelle Cluster.app"
+    return app if (app / "Contents" / "MacOS" / "OffivelleClusterMenu").is_file() else None
+
+
 def cmd_menubar(args: argparse.Namespace) -> int:
-    """Build the menu-bar icon app into ~/Applications and open it."""
+    """Put the menu-bar app in ~/Applications and open it: the one the release ships, ready
+    built, or, run from the project's own folder, built here from its source."""
     import shutil
 
-    from orchard import kit
+    built = prebuilt_menu_app()
+    if built is None:
+        from orchard import kit
 
-    source = kit.root() / "menubar"
-    if not (source / "build.sh").is_file():
-        print(f"cluster: the menu-bar source is not available in this installation", file=sys.stderr)
-        return 1
-    if subprocess.run(["sh", str(source / "build.sh")]).returncode != 0:
-        print(f"cluster: building needs the Xcode command line tools (xcode-select --install)", file=sys.stderr)
-        return 1
+        source = kit.root() / "menubar"
+        if not (source / "build.sh").is_file():
+            print(f"cluster: the menu-bar app is not available in this installation", file=sys.stderr)
+            return 1
+        if subprocess.run(["sh", str(source / "build.sh")]).returncode != 0:
+            print(f"cluster: building needs the Xcode command line tools (xcode-select --install)", file=sys.stderr)
+            return 1
+        built = source / "build" / "Offivelle Cluster.app"
     target = Path.home() / "Applications" / "Offivelle Cluster.app"
     target.parent.mkdir(exist_ok=True)
     old = Path.home() / "Applications" / "Orchard Menu.app"  # the same icon before the rename
@@ -421,13 +436,46 @@ def cmd_menubar(args: argparse.Namespace) -> int:
             break
         time.sleep(0.1)
     shutil.rmtree(target, ignore_errors=True)
-    shutil.copytree(source / "build" / "Offivelle Cluster.app", target)
+    shutil.copytree(built, target)
     from orchard.daemon import service
 
     service.install_menu(target)  # opens it now, and at every login
     subprocess.run(["open", str(target)])
     print(f"Installed {target}. It is in the menu bar (the robot) and opens at every login.")
     return 0
+
+
+def cmd_link(args: argparse.Namespace) -> int:
+    """How fast the cable to each of your Macs is (the background service measures it)."""
+    peers = [args.url] if args.url else config.load()["peers"]
+    if not peers:
+        print("cluster: no other Mac is linked yet (Set up, Add a Mac)", file=sys.stderr)
+        return 1
+    failed = 0
+    for url in peers:
+        print(f"{url}: measuring (about 10 seconds)...", flush=True)
+        try:
+            reply = httpx.post(f"http://127.0.0.1:{DEFAULT_PORT}/api/link/measure", json={"node": url}, timeout=180)
+            found = reply.json()
+        except (httpx.HTTPError, ValueError) as err:
+            print(f"cluster: the service did not answer ({err}); is Offivelle Cluster running?", file=sys.stderr)
+            return 1
+        if reply.status_code != 200:
+            print(f"cluster: {found.get('error', reply.status_code)}", file=sys.stderr)
+            failed += 1
+            continue
+        where = ", ".join(str(x) for x in (found.get("interface"), found.get("service") and f"“{found['service']}”",
+                                           found.get("mtu") and f"MTU {found['mtu']}", found.get("address")) if x)
+        print(f"  Path:        {where}")
+        if found.get("ping_ms"):
+            print(f"  Round trip:  {found['ping_ms']['min']} ms (average {found['ping_ms']['avg']})")
+        if found.get("one_stream_gbps") is not None:
+            print(f"  Speed:       {found['one_stream_gbps']} Gbit/s in one stream, "
+                  f"{found['four_streams_gbps']} Gbit/s with four at once")
+        for line in [found.get("note")] + found.get("advice", []):
+            if line:
+                print(f"  To do:       {line}")
+    return 1 if failed else 0
 
 
 def cmd_mcp(args: argparse.Namespace) -> int:
@@ -478,6 +526,10 @@ def build_parser() -> argparse.ArgumentParser:
     key = commands.add_parser("key", help="print this cluster's key, for joining another Mac")
     key.set_defaults(func=cmd_key)
 
+    measure = commands.add_parser("link", help="measure how fast the cable to your other Macs is")
+    measure.add_argument("url", nargs="?", help="one Mac's address; all of them when left out")
+    measure.set_defaults(func=cmd_link)
+
     join = commands.add_parser("join", help="join this Mac to another Mac's cluster")
     join.add_argument("url", help="the other Mac's address, e.g. http://Studio.local:7420")
     join.add_argument("key", help="the key printed by 'cluster key' on that Mac")
@@ -492,6 +544,7 @@ def build_parser() -> argparse.ArgumentParser:
     setup = commands.add_parser("setup", help="set up this Mac: model folder, engines, background service")
     setup.add_argument("--models-folder", help="where models are kept (a new Mac: ~/Models; an update keeps its folders)")
     setup.add_argument("--skip-engines", action="store_true")
+    setup.add_argument("--no-open", action="store_true", help="do not open the Set up page in the browser")
     setup.add_argument("--join", metavar="URL", help="also join the Mac at this address (from its Add a Mac line)")
     setup.add_argument("--key", help="that Mac's key, for --join")
     setup.set_defaults(func=cmd_setup)

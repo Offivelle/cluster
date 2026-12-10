@@ -32,7 +32,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
-from orchard import __version__, advisor, appkeys, config, devices, documents, suggest, notify, pending, plugins, schedule, secure, stats
+from orchard import __version__, advisor, appkeys, config, devices, documents, suggest, notify, pending, plugins, schedule, secure, stats, updater
 from orchard.history import History
 from orchard.awake import KeepAwake
 from orchard.cloud import keys as cloud_keys
@@ -44,6 +44,7 @@ from orchard.node.interfaces import current_thunderbolt_addresses as thunderbolt
 from orchard.cloud import subscriptions
 from orchard.cloud.providers import PROVIDERS_NOTE, Cloud
 from orchard.engines import gguf, images, tools
+from orchard.engines import omlx
 from orchard.engines.omlx import OmlxEngine, engine_id
 from orchard.install.hub import hub_fetch as default_hub_fetch
 from orchard.install.hub import hub_info as default_hub_info
@@ -51,7 +52,7 @@ from orchard.install.hub import hub_search as default_hub_search
 from orchard.install.links import parse_link
 from orchard.jobs import Jobs
 from orchard.node.identity import local_url
-from orchard.node import health, metrics, onboarding, rdma_unlock
+from orchard.node import health, link, metrics, onboarding, rdma_unlock
 from orchard.node.metrics import Sampler
 from orchard.serve.activity import Activity
 from orchard.node.hardware import detect as detect_hardware
@@ -59,7 +60,7 @@ from orchard.peers.address import route as route_peer
 from orchard.peers.address import trusted_link
 from orchard.serve.room import Room
 from orchard.serve.gateway import add_gateway
-from orchard.store import install, scanner
+from orchard.store import fetch, install, scanner
 from orchard.store.scanner import Locations
 from orchard.store.serialize import scan_to_dict
 
@@ -218,12 +219,29 @@ FREE_MARGIN = 2 * 10**9
 COPY_TIMEOUT = httpx.Timeout(60.0, connect=5.0)
 
 
+def _install_engine(which: str) -> bool:
+    from orchard.cli import install_engine  # lazy: cli imports the daemon
+    return install_engine(which)
+
+
+def _engine_present(which: str) -> bool:
+    return (omlx.find_binary() if which == "text" else images.find_bin()) is not None
+
+
+# Which engine a model needs, by its kind (GGUF files use llama.cpp instead).
+ENGINE_FOR_KIND = {"text": "text", "listen": "text", "speak": "text", "image": "images"}
+ENGINE_NAMES = {"text": "the chat engine", "images": "the picture engine",
+                "readings": "live readings", "all": "the AI engines"}
+ENGINE_SIZES = {"text": "about 1.4 GB", "images": "about 1.1 GB"}
+
+
 def create_app(peer_transport=None, router=route_peer, hub_fetch=default_hub_fetch,
                self_url: str | None = None, port: int = 7420, engine=None,
                hub_info=default_hub_info, hub_search=default_hub_search,
                image_run=images.run, upscale_run=images.upscale, cloud=None, embed=None, chat=None,
                split_launcher=subprocess.Popen, split_ready=None, tool_run=None,
-               gguf_engine=None, schedule_interval: float = 30, restart=None, sampler=None) -> FastAPI:
+               gguf_engine=None, schedule_interval: float = 30, restart=None, sampler=None, updates=None,
+               update_first: float = updater.FIRST_CHECK, link_run=subprocess.run) -> FastAPI:
     engine = engine or OmlxEngine()
     activity = Activity()
     own_sampler = sampler is None
@@ -262,9 +280,21 @@ def create_app(peer_transport=None, router=route_peer, hub_fetch=default_hub_fet
                         pass  # one failed item never stops the others
                 await asyncio.sleep(schedule_interval)
 
+        async def run_updates():
+            await asyncio.sleep(update_first)
+            while True:
+                if config.load().get("auto_update", True):
+                    try:
+                        await update_now(automatic=True)
+                    except Exception:
+                        pass  # the next check tries again
+                await asyncio.sleep(updater.RETRY_BUSY if update_state["state"] == "waiting" else updater.CHECK_EVERY)
+
         scheduler = asyncio.create_task(run_schedule())
+        updates_task = asyncio.create_task(run_updates())
         yield
         scheduler.cancel()
+        updates_task.cancel()
         await asyncio.to_thread(shutdown_children)
         sampler.stop()
 
@@ -274,6 +304,85 @@ def create_app(peer_transport=None, router=route_peer, hub_fetch=default_hub_fet
     hardware_cache: dict = {}
     awake = KeepAwake()
     jobs = Jobs(awake, on_finish=lambda job: notify.job_finished(job, computer_name()))
+
+    # --- engines that install themselves --------------------------------------------------
+    # A new Mac starts with none (the installer is small): the first model that needs one
+    # starts its install, and whoever asked is told, plainly, to try again in a few minutes.
+    engine_lock = threading.Lock()
+
+    def install_engine_job(which: str) -> tuple[dict, bool]:
+        """Install an engine in the background unless one is being installed already: (job, already)."""
+        with engine_lock:
+            busy = jobs.running("engine")
+            if busy is not None:  # follow that one rather than install twice at once
+                return busy, True
+
+            def work(job: dict) -> None:
+                if not _install_engine(which):
+                    raise RuntimeError("the install did not finish; Set up has a button to try again")
+
+            return jobs.start("engine", ENGINE_NAMES[which], work), False
+
+    def engine_on_the_way(which: str) -> str:
+        install_engine_job(which)
+        return (f"{ENGINE_NAMES[which][0].upper()}{ENGINE_NAMES[which][1:]} is being installed on this Mac "
+                f"({ENGINE_SIZES[which]}). Try again in a few minutes: Set up shows its progress.")
+
+    def engine_for(job: dict, name: str, path: Path) -> None:
+        """In a model's install job: its engine too, if this Mac does not have it yet."""
+        kind, fmt = scanner.kind_of(path)
+        which = ENGINE_FOR_KIND.get(kind)
+        if which is None or fmt == "gguf" or _engine_present(which):
+            return
+        job["stage"] = f"Installing {ENGINE_NAMES[which]} ({ENGINE_SIZES[which]})"
+        for _ in range(2):  # a different engine may be installing first: then this one
+            engine_job, _ = install_engine_job(which)
+            while (jobs.get(engine_job["id"]) or {}).get("status") == "running":
+                time.sleep(1)
+            if _engine_present(which):
+                job.pop("stage", None)
+                return
+        raise RuntimeError(f"{name} is on this Mac, but {ENGINE_NAMES[which]} did not install: "
+                           "Set up has a button to try again")
+
+    if isinstance(engine, OmlxEngine):
+        engine.on_missing = lambda: engine_on_the_way("text")
+
+    # Updates: a newer signed release on the website is installed by itself, at a quiet moment.
+    updates = updates or updater.Updates()
+    update_state: dict = {"state": "idle", "message": None, "latest": None}
+    app.state.busy = lambda: (activity.snapshot()["in_progress"] > 0
+                              or any(job.get("status") == "running" for job in jobs.list()))
+
+    async def update_now(automatic: bool) -> dict:
+        if not updates.allowed():
+            update_state.update(state="source", message="This copy runs from its project folder: update it with git.")
+            return update_state
+        if update_state["state"] == "updating":
+            return update_state
+        update_state.update(state="checking", message=None)
+        try:
+            found = await asyncio.to_thread(updates.latest)
+        except (updater.UpdateError, httpx.HTTPError, OSError) as err:
+            update_state.update(state="failed", message=str(err))
+            return update_state
+        update_state["latest"] = found["version"]
+        if not updater.newer(found["version"], __version__):
+            update_state.update(state="current", message=None)
+            return update_state
+        if automatic and app.state.busy():
+            update_state.update(state="waiting", message="A model or a download is busy; the update waits for a quiet moment.")
+            return update_state
+        try:
+            wheel = await asyncio.to_thread(updates.download, found)
+        except (updater.UpdateError, httpx.HTTPError, OSError) as err:
+            update_state.update(state="failed", message=str(err))
+            return update_state
+        update_state.update(state="updating", message=f"Installing {found['version']}: Offivelle Cluster restarts in about a minute.")
+        await asyncio.to_thread(updates.start, wheel)
+        return update_state
+
+    app.state.update_now = update_now
     app.state.awake = awake
 
     split_ranks: dict[str, split.Rank] = {}
@@ -430,12 +539,13 @@ def create_app(peer_transport=None, router=route_peer, hub_fetch=default_hub_fet
         def work(job: dict) -> None:
             try:
                 manifest = fill(job, incoming, root)
-                install.finalize(root, incoming, name, manifest)
+                path = install.finalize(root, incoming, name, manifest)
             except BaseException:
                 shutil.rmtree(incoming, ignore_errors=True)
                 raise
             finally:
                 pending.done(str(incoming))
+            engine_for(job, name, path)
 
         return JSONResponse({"job": jobs.start(kind, name, work, watch=incoming)})
 
@@ -607,6 +717,56 @@ def create_app(peer_transport=None, router=route_peer, hub_fetch=default_hub_fet
             return _error("no such file", 404)
         return FileResponse(file)
 
+    @app.get("/api/link/zeros")
+    async def link_zeros(mb: int = 256):
+        """Nothing but bytes, for another Mac to time the cable with (no disk is read)."""
+        block = bytes(1 << 20)
+
+        async def stream():
+            for _ in range(max(1, min(mb, 4096))):
+                yield block
+
+        return StreamingResponse(stream(), media_type="application/octet-stream")
+
+    @app.post("/api/link/measure")
+    async def link_measure(request: Request):
+        """How fast the cable to one of your Macs is, and what would make it faster."""
+        if not from_this_mac(request):
+            return _error("measure the link from the Mac itself", 403)
+        url = str(((await request.json()) or {}).get("node") or "")
+        try:
+            target, host = await peer_target(url)
+        except ValueError as err:
+            return _error(str(err))
+        found = await asyncio.to_thread(link.describe, urlparse(target).hostname or "", link_run)
+
+        async def streams(count: int, mb: int) -> float | None:
+            """Gbit/s with ``count`` downloads of ``mb`` MB each at once."""
+            async def one(client: httpx.AsyncClient) -> int:
+                received = 0
+                async with client.stream("GET", f"{target}/api/link/zeros", params={"mb": mb},
+                                         headers=auth() | {"Host": host}) as reply:
+                    if reply.status_code == 404:
+                        raise LookupError
+                    reply.raise_for_status()
+                    async for chunk in reply.aiter_raw():
+                        received += len(chunk)
+                return received
+
+            async with httpx.AsyncClient(transport=peer_transport, timeout=httpx.Timeout(120, connect=5)) as client:
+                started = time.perf_counter()
+                total = sum(await asyncio.gather(*(one(client) for _ in range(count))))
+                return round(total * 8 / (time.perf_counter() - started) / 1e9, 2)
+
+        try:
+            found["one_stream_gbps"] = await streams(1, 1024)
+            found["four_streams_gbps"] = await streams(4, 256)
+        except LookupError:
+            found["note"] = "the other Mac runs an older Offivelle Cluster; measure again once it has updated"
+        except httpx.HTTPError as err:
+            return _error(f"{url}: {err}", 502)
+        return {"node": url, **found}
+
     @app.get("/api/model-file-sha256")
     async def model_file_sha256(name: str, path: str):
         model = await asyncio.to_thread(_find_model, name)
@@ -664,27 +824,30 @@ def create_app(peer_transport=None, router=route_peer, hub_fetch=default_hub_fet
                 job["bytes_total"] = total
                 if shutil.disk_usage(root).free < total + FREE_MARGIN:
                     raise OSError(f"not enough free space in {root}")
+                # Progress is counted here: a big file arrives in parts at once, written into place,
+                # so the folder's size would jump ahead of what has really arrived.
+                job["_watch"] = None
+                counted = threading.Lock()
+
+                def advance(n: int) -> None:
+                    with counted:
+                        job["bytes_done"] += n
+
                 for entry in files:
                     relative = Path(entry["path"])
                     if relative.is_absolute() or ".." in relative.parts:
                         raise ValueError(f"unsafe file path from the other Mac: {entry['path']}")
                     dest = incoming / relative
                     dest.parent.mkdir(parents=True, exist_ok=True)
-                    with client.stream("GET", f"{target}/api/model-file",
-                                       params={"name": name, "path": entry["path"]}) as reply:
-                        reply.raise_for_status()
-                        received = hashlib.sha256()
-                        with dest.open("wb") as out:
-                            for chunk in reply.iter_bytes(1 << 20):
-                                out.write(chunk)
-                                received.update(chunk)
+                    received = fetch.fetch(client, f"{target}/api/model-file",
+                                           {"name": name, "path": entry["path"]}, dest, int(entry["size"]), advance)
                     if dest.stat().st_size != int(entry["size"]):
                         raise OSError(f"{entry['path']}: size does not match the other Mac's copy")
                     # The other Mac reads the whole file before answering: a large file takes minutes.
                     theirs = client.get(f"{target}/api/model-file-sha256", timeout=httpx.Timeout(None, connect=5),
                                         params={"name": name, "path": entry["path"]})
                     theirs.raise_for_status()
-                    if theirs.json().get("sha256") != received.hexdigest():
+                    if theirs.json().get("sha256") != received:
                         raise OSError(f"{entry['path']} arrived damaged (fingerprints differ)")
             return {"repo_id": name, "revision": data.get("revision"), "source": source,
                     "files": files}
@@ -836,6 +999,8 @@ def create_app(peer_transport=None, router=route_peer, hub_fetch=default_hub_fet
         if not prompt:
             return _error("describe the picture you want")
         available = _image_models()
+        if available and not _engine_present("images"):
+            return _error(engine_on_the_way("images"), 503)
         editing = bool(body.get("image"))
         # With a photo: "edit" changes it from words (needs an editing model); "start" uses it as a
         # starting point (picture to picture), which most models can do.
@@ -1235,18 +1400,8 @@ def create_app(peer_transport=None, router=route_peer, hub_fetch=default_hub_fet
         which = str(((await request.json()) or {}).get("which") or "all")
         if which not in ("text", "images", "readings", "all"):
             return _error("unknown engine")
-        names = {"text": "the chat engine", "images": "the picture engine",
-                 "readings": "live readings", "all": "the AI engines"}
-        busy = jobs.running("engine")
-        if busy is not None:  # already installing: follow that one rather than install twice at once
-            return JSONResponse({"job": busy, "already": True})
-
-        def work(job: dict) -> None:
-            from orchard.cli import install_engine  # lazy: cli imports the daemon
-            if not install_engine(which):
-                raise RuntimeError("the install did not finish; see the terminal for details")
-
-        return JSONResponse({"job": jobs.start("engine", names[which], work)})
+        job, already = install_engine_job(which)
+        return JSONResponse({"job": job, "already": True} if already else {"job": job})
 
     @app.get("/api/fastlink/status")
     async def api_fastlink_status() -> dict:
@@ -2270,6 +2425,33 @@ def create_app(peer_transport=None, router=route_peer, hub_fetch=default_hub_fet
         updates = [{"name": name, "have": have, "latest": new}
                    for (name, _, have), new in zip(installed, found) if new and new != have]
         return {"updates": updates, "checked": len(installed)}
+
+    def update_report() -> dict:
+        return {"version": __version__, "auto": bool(config.load().get("auto_update", True)),
+                "can": updates.allowed(), **update_state}
+
+    @app.get("/api/update")
+    async def update_status() -> dict:
+        return update_report()
+
+    @app.post("/api/update")
+    async def update_settings(request: Request):
+        if not from_this_mac(request):
+            return _error("updates can only be changed on the Mac itself", 403)
+        body = await request.json()
+        if not isinstance(body, dict) or not isinstance(body.get("auto"), bool):
+            return _error("send {\"auto\": true} or {\"auto\": false}")
+        data = config.load()
+        data["auto_update"] = body["auto"]
+        config.save(data)
+        return update_report()
+
+    @app.post("/api/update/now")
+    async def update_this_mac(request: Request):
+        if not from_this_mac(request):
+            return _error("a Mac can only be updated from itself", 403)
+        await update_now(automatic=False)
+        return update_report()
 
     @app.get("/api/cleanup")
     async def cleanup_report() -> dict:
