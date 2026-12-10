@@ -91,3 +91,17 @@ def test_uv_is_found_outside_path(tmp_path, monkeypatch):
     (tmp_path / ".local" / "bin" / "uv").write_text("")
     monkeypatch.setattr(config.Path, "home", classmethod(lambda cls: tmp_path))
     assert config.uv_binary() == str(tmp_path / ".local" / "bin" / "uv")
+
+
+def test_the_menu_bar_app_starts_at_login_and_quit_means_quit(tmp_path, monkeypatch):
+    import plistlib
+    calls = []
+    monkeypatch.setattr(service, "_launchctl", lambda *args: calls.append(args) or (0, ""))
+    app = Path("/Users/x/Applications/Offivelle Cluster.app")
+    path = service.install_menu(app, agents_dir=tmp_path / "agents", uid=501)
+    data = plistlib.loads(path.read_bytes())
+    assert data["Label"] == service.MENU_LABEL == "com.offivelle.cluster.menu"
+    assert data["ProgramArguments"] == ["/usr/bin/open", "-a", str(app)]
+    assert data["RunAtLoad"] is True and "KeepAlive" not in data  # Quit in the menu is not undone
+    assert ("bootstrap", "gui/501", str(path)) in calls
+    assert service.uninstall_menu(agents_dir=tmp_path / "agents", uid=501) is True and not path.exists()

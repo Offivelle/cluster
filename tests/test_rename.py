@@ -39,7 +39,7 @@ def test_the_service_has_the_new_name_and_replaces_the_old_one(tmp_path, monkeyp
 def test_the_package_and_commands_carry_the_new_name():
     project = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]
     assert project["name"] == "offivelle-cluster"
-    assert project["scripts"]["cluster"] == project["scripts"]["orchard"] == "orchard.cli:main"
+    assert project["scripts"] == {"cluster": "orchard.cli:main"}  # no "orchard" command for people to trip on
     assert project["license"] == "AGPL-3.0-only"
 
 
@@ -60,3 +60,38 @@ def test_cluster_version_names_the_app(capsys):
         cli.main(["--version"])
     assert done.value.code == 0
     assert capsys.readouterr().out.strip() == f"Offivelle Cluster {__version__}"
+
+
+def test_setup_moves_an_orchard_folder_to_the_new_name_and_old_paths_still_work(tmp_path, monkeypatch):
+    monkeypatch.delenv("ORCHARD_CONFIG_DIR", raising=False)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    support, logs = tmp_path / "Library" / "Application Support", tmp_path / "Library" / "Logs"
+    (support / "Orchard" / "engines" / "omlx" / "bin").mkdir(parents=True)
+    (support / "Orchard" / "config.json").write_text("{}")
+    (logs / "Orchard").mkdir(parents=True)
+    (logs / "Orchard" / "serve.log").write_text("old log")
+
+    config.move_old_folders()
+
+    new = support / "Offivelle Cluster"
+    assert config.config_dir() == new and (new / "config.json").read_text() == "{}"
+    # The engines' own files name their full old path: the old name stays as a link to the new folder.
+    assert (support / "Orchard").is_symlink() and (support / "Orchard" / "engines" / "omlx" / "bin").is_dir()
+    assert service.default_logs_dir() == logs / "Offivelle Cluster"
+    assert (logs / "Offivelle Cluster" / "serve.log").read_text() == "old log"
+    config.move_old_folders()  # again: nothing to do, nothing breaks
+    assert config.config_dir() == new
+
+
+def test_moving_leaves_a_mac_alone_when_both_folders_exist_or_a_folder_is_chosen(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    support = tmp_path / "Library" / "Application Support"
+    (support / "Orchard").mkdir(parents=True)
+    (support / "Offivelle Cluster").mkdir()
+    monkeypatch.delenv("ORCHARD_CONFIG_DIR", raising=False)
+    config.move_old_folders()
+    assert (support / "Orchard").is_dir() and not (support / "Orchard").is_symlink()
+    monkeypatch.setenv("ORCHARD_CONFIG_DIR", str(tmp_path / "chosen"))
+    (support / "Offivelle Cluster").rmdir()
+    config.move_old_folders()
+    assert not (support / "Offivelle Cluster").exists()

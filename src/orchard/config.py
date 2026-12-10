@@ -21,6 +21,22 @@ def config_dir() -> Path:
     return old if old.is_dir() and not new.exists() else new
 
 
+def move_old_folders() -> None:
+    """Macs set up while the app was called Orchard: give their folders the new name.
+
+    The engines inside hold their own full paths (in their scripts' first lines), so the old
+    name stays behind as a link to the new folder and those paths keep working."""
+    if os.environ.get("ORCHARD_CONFIG_DIR"):
+        return
+    library = Path.home() / "Library"
+    for parent in (library / "Application Support", library / "Logs"):
+        old, new = parent / "Orchard", parent / "Offivelle Cluster"
+        if old.is_symlink() or not old.is_dir() or new.exists():
+            continue
+        old.rename(new)
+        old.symlink_to(new, target_is_directory=True)
+
+
 def _read_file() -> dict | None:
     """The settings as stored, or None if there are none yet."""
     try:

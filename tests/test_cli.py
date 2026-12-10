@@ -267,3 +267,50 @@ def test_install_everything_includes_llama_cpp(monkeypatch, tmp_path):
     # A failed llama.cpp download does not fail the install: GGUF is an extra.
     monkeypatch.setattr(gguf, "install", lambda progress=None, transport=None: (_ for _ in ()).throw(RuntimeError("offline")))
     assert cli.install_engine("all") is True
+
+
+def test_engine_downloads_wait_longer_and_try_twice(monkeypatch, tmp_path):
+    # A 30-second download limit failed a real update on a slow line (a 39 MB package).
+    from orchard.node import metrics
+    monkeypatch.setenv("ORCHARD_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.delenv("UV_HTTP_TIMEOUT", raising=False)
+    monkeypatch.setattr(metrics, "install_macmon", lambda d: None)
+    runs = []
+
+    def run(cmd, **kw):
+        runs.append((cmd, (kw.get("env") or {}).get("UV_HTTP_TIMEOUT")))
+        failed_once = sum(1 for c, _ in runs if "pip" in c) == 1
+        return type("R", (), {"returncode": 1 if "pip" in cmd and failed_once else 0})()
+
+    monkeypatch.setattr(cli.subprocess, "run", run)
+    assert cli.install_engine("text") is True
+    pips = [r for r in runs if "pip" in r[0]]
+    assert len(pips) == 2 and all(timeout == "300" for _, timeout in runs)
+
+
+def test_setup_still_starts_the_service_and_menu_when_an_engine_fails(monkeypatch, tmp_path, capsys):
+    from orchard.daemon import service
+    started, opened = [], []
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ORCHARD_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setattr(cli, "install_engine", lambda which: False)
+    monkeypatch.setattr(service, "install", lambda program: started.append(program))
+    monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **kw: opened.append(cmd))
+    args = cli.build_parser().parse_args(["setup", "--models-folder", str(tmp_path / "Models")])
+    assert cli.cmd_setup(args) == 1  # honest about it...
+    assert started and opened[-1] == ["open", "http://127.0.0.1:7420/#/setup"]  # ...but running, with a retry button
+    assert "Set up" in capsys.readouterr().err
+
+
+def test_setup_moves_old_folders_before_anything_else(monkeypatch, tmp_path):
+    from orchard import config
+    from orchard.daemon import service
+    order = []
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ORCHARD_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setattr(config, "move_old_folders", lambda: order.append("move"))
+    monkeypatch.setattr(cli, "install_engine", lambda which: order.append("engines") or True)
+    monkeypatch.setattr(service, "install", lambda program: order.append("service"))
+    monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **kw: None)
+    cli.cmd_setup(cli.build_parser().parse_args(["setup", "--models-folder", str(tmp_path / "Models")]))
+    assert order == ["move", "engines", "service"]

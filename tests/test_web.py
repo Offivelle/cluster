@@ -45,6 +45,16 @@ def test_no_inline_handlers_and_no_inner_html():
         assert "insertAdjacentHTML" not in text, script.name
 
 
+def test_colours_follow_the_logo_not_the_old_orchard_green():
+    # The logo is slate night with gold light; the old Orchard leaf green must not creep back.
+    css = (WEB / "app.css").read_text()
+    assert "--gold: #F2BD57" in css and "--ground: #111318" in css
+    for old in ("--leaf", "--amber", "#8FC48C", "#1B1D1A", "143, 196, 140"):
+        assert old not in css, old
+    page = daemon._note_page("Title", "line")
+    assert "#111318" in page and "#1B1D1A" not in page
+
+
 def test_page_files_are_always_checked_for_updates(client):
     # Without this, browsers keep running an old copy of a screen after Orchard is updated.
     for path in ("/", "/app.css", "/app.js", "/views/chat.js"):

@@ -16,6 +16,7 @@ from pathlib import Path
 
 LABEL = "com.offivelle.cluster"
 OLD_LABEL = "dev.orchard.daemon"  # before the name was Offivelle Cluster
+MENU_LABEL = "com.offivelle.cluster.menu"  # opens the menu-bar app at login
 
 
 def default_agents_dir() -> Path:
@@ -24,7 +25,8 @@ def default_agents_dir() -> Path:
 
 def default_logs_dir() -> Path:
     logs = Path.home() / "Library" / "Logs"
-    return logs / "Orchard" if (logs / "Orchard").is_dir() else logs / "Offivelle Cluster"
+    new = logs / "Offivelle Cluster"
+    return logs / "Orchard" if (logs / "Orchard").is_dir() and not new.exists() else new
 
 
 def plist_bytes(program: Path, logs_dir: Path) -> bytes:
@@ -83,5 +85,30 @@ def uninstall(agents_dir: Path | None = None, uid: int | None = None) -> bool:
     if not path.exists():
         return False
     _launchctl("bootout", f"gui/{uid}/{LABEL}")
+    path.unlink()
+    return True
+
+
+def install_menu(app: Path, agents_dir: Path | None = None, uid: int | None = None) -> Path:
+    """Open the menu-bar app at every login. Not kept alive: Quit in its menu stays quit until next login."""
+    agents_dir = agents_dir or default_agents_dir()
+    uid = os.getuid() if uid is None else uid
+    path = agents_dir / f"{MENU_LABEL}.plist"
+    if path.exists():
+        _launchctl("bootout", f"gui/{uid}/{MENU_LABEL}")
+    agents_dir.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(plistlib.dumps({"Label": MENU_LABEL, "ProgramArguments": ["/usr/bin/open", "-a", str(app)],
+                                     "RunAtLoad": True, "ProcessType": "Interactive"}))
+    _launchctl("bootstrap", f"gui/{uid}", str(path))
+    return path
+
+
+def uninstall_menu(agents_dir: Path | None = None, uid: int | None = None) -> bool:
+    agents_dir = agents_dir or default_agents_dir()
+    uid = os.getuid() if uid is None else uid
+    path = agents_dir / f"{MENU_LABEL}.plist"
+    if not path.exists():
+        return False
+    _launchctl("bootout", f"gui/{uid}/{MENU_LABEL}")
     path.unlink()
     return True

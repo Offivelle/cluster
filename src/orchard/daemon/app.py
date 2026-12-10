@@ -124,10 +124,10 @@ def _note_page(title: str, *lines: str) -> str:
     import html
     body = "".join(f"<p>{html.escape(line)}</p>" for line in lines)
     return ("<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1'>"
-            f"<title>{html.escape(title)}</title><body style='margin:0;background:#1B1D1A;color:#E7E9E2;"
+            f"<title>{html.escape(title)}</title><body style='margin:0;background:#111318;color:#F1ECE3;"
             "font:16px/1.55 -apple-system,system-ui,sans-serif'><main style='max-width:34em;padding:40px 22px'>"
             f"<h1 style='font:500 26px/1.2 ui-serif,Georgia,serif;margin:0 0 14px'>{html.escape(title)}</h1>"
-            f"<div style='color:#9CA295'>{body}</div></main></body></html>")
+            f"<div style='color:#9CA1AC'>{body}</div></main></body></html>")
 
 
 _NOT_PAIRED = _note_page(
@@ -2213,7 +2213,7 @@ def create_app(peer_transport=None, router=route_peer, hub_fetch=default_hub_fet
             return _error("switch on Use from anywhere first", 409)
         import segno
         link = f"http://{addresses[0]}:{request.url.port or 7420}/pair/{pairing.new()}"
-        qr = segno.make(link, error="m").svg_data_uri(scale=6, border=3, dark="#1B1D1A", light="#FFFFFF")
+        qr = segno.make(link, error="m").svg_data_uri(scale=6, border=3, dark="#111318", light="#FFFFFF")
         return {"link": link, "qr": qr, "expires_in": devices.CODE_SECONDS}
 
     @app.get("/pair/{code}")

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -189,11 +190,20 @@ def install_engine(which: str) -> bool:
         target = config.config_dir() / "engines" / folder
         target.parent.mkdir(parents=True, exist_ok=True)
         print(f"Installing the {name} engine into {target} (about 1 GB)...", flush=True)
-        for step in ([config.uv_binary(), "venv", "--allow-existing", "--python", "3.12", str(target)],
-                     [config.uv_binary(), "pip", "install", "--python", str(target / "bin" / "python"), package]):
-            if subprocess.run(step).returncode != 0:
-                print(f"cluster: the {name} engine could not be installed", file=sys.stderr)
-                return False
+        # uv gives up on a download after 30 seconds; big packages on a slow line need longer.
+        env = {**os.environ, "UV_HTTP_TIMEOUT": os.environ.get("UV_HTTP_TIMEOUT", "300")}
+        venv = [config.uv_binary(), "venv", "--allow-existing", "--python", "3.12", str(target)]
+        pip = [config.uv_binary(), "pip", "install", "--python", str(target / "bin" / "python"), package]
+        done = subprocess.run(venv, env=env).returncode == 0
+        for attempt in range(2 if done else 0):
+            done = subprocess.run(pip, env=env).returncode == 0
+            if done:
+                break
+            if attempt == 0:
+                print(f"The {name} engine download stopped; trying once more...", flush=True)
+        if not done:
+            print(f"cluster: the {name} engine could not be installed", file=sys.stderr)
+            return False
     if which == "all":
         from orchard.engines import gguf
 
@@ -224,6 +234,7 @@ def cmd_engine(args: argparse.Namespace) -> int:
 def cmd_setup(args: argparse.Namespace) -> int:
     from orchard.daemon import service
 
+    config.move_old_folders()  # a Mac set up as Orchard: its folders take the new name
     kept = config.load()["stores"]
     if args.models_folder or not kept:  # a new Mac, or a folder asked for; an update keeps its folders
         folder = Path(args.models_folder or Path.home() / "Models").expanduser().resolve()
@@ -236,8 +247,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
         print(f"Models will be kept in {folder}")
     else:
         print(f"Models stay in {', '.join(kept)}")
-    if not args.skip_engines and not install_engine("all"):
-        return 1
+    # Even when an engine fails, the service still starts, so the page (with its retry button) works.
+    engines_ok = args.skip_engines or install_engine("all")
     service.install(Path(sys.executable).parent / "cluster")
     print("Offivelle Cluster is running in the background and starts at login.")
     print("macOS may ask whether it may accept incoming connections and find devices on your")
@@ -251,6 +262,10 @@ def cmd_setup(args: argparse.Namespace) -> int:
             print("Offivelle Cluster is installed, but joining failed. Check the cable, then try again from the "
                   "Set up page, which is opening now.", file=sys.stderr)
     subprocess.run(["open", f"http://127.0.0.1:{DEFAULT_PORT}/#/setup"])
+    if not engines_ok:
+        print("cluster: some engines did not install (a download stopped). Offivelle Cluster is running: "
+              "the Set up page has a button to try again.", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -275,6 +290,10 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
 
     service.uninstall()
     print("Background service removed.")
+    if service.uninstall_menu():
+        subprocess.run(["pkill", "-x", "OffivelleClusterMenu"], capture_output=True)
+        shutil.rmtree(Path.home() / "Applications" / "Offivelle Cluster.app", ignore_errors=True)
+        print("Menu-bar app removed.")
     engines = config.config_dir() / "engines"
     shutil.rmtree(engines, ignore_errors=True)
     print(f"Removed {engines}")
@@ -396,10 +415,18 @@ def cmd_menubar(args: argparse.Namespace) -> int:
         subprocess.run(["pkill", "-x", "OrchardMenu"], capture_output=True)
         shutil.rmtree(old, ignore_errors=True)
     subprocess.run(["pkill", "-x", "OffivelleClusterMenu"], capture_output=True)  # an older copy of this one
+    import time
+    for _ in range(50):  # it takes a moment to quit; opening the new one meanwhile fails (macOS error -600)
+        if subprocess.run(["pgrep", "-x", "OffivelleClusterMenu"], capture_output=True).returncode != 0:
+            break
+        time.sleep(0.1)
     shutil.rmtree(target, ignore_errors=True)
     shutil.copytree(source / "build" / "Offivelle Cluster.app", target)
+    from orchard.daemon import service
+
+    service.install_menu(target)  # opens it now, and at every login
     subprocess.run(["open", str(target)])
-    print(f"Installed {target}. To start it at login: System Settings > General > Login Items > add it.")
+    print(f"Installed {target}. It is in the menu bar (the robot) and opens at every login.")
     return 0
 
 

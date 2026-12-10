@@ -42,6 +42,8 @@ A macOS window has opened: click Install, wait for it to finish (a few minutes),
 fi
 
 export PATH="$HOME/.local/bin:$PATH"
+# uv gives up on a download after 30 seconds; the engines have packages of 40 to 130 MB.
+export UV_HTTP_TIMEOUT="${UV_HTTP_TIMEOUT:-300}"
 if ! command -v uv >/dev/null 2>&1; then
   say "Getting uv, which installs Python and Offivelle Cluster's parts (from astral.sh)"
   curl -LsSf https://astral.sh/uv/install.sh | sh || stop "uv could not be installed. Check the internet connection."
@@ -77,7 +79,7 @@ say "Setting up: engines and tools (about 4 GB, a few minutes), then the backgro
 set -- setup
 [ -n "$models" ] && set -- "$@" --models-folder "$models"
 [ -n "$join_url" ] && set -- "$@" --join "$join_url" --key "$join_key"
-"$HOME/.local/bin/cluster" "$@"
+"$HOME/.local/bin/cluster" "$@" || say "Some parts did not install. Offivelle Cluster is running anyway: the Set up page in your browser has a button to try again."
 
 say "Adding the menu-bar icon"
 "$HOME/.local/bin/cluster" menubar || say "The menu-bar icon could not be added; Offivelle Cluster works without it."

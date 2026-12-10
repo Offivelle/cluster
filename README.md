@@ -37,6 +37,11 @@ older Mac Studio or MacBook Pro, you can join it to a newer Mac at full speed:
 4. **Fast link on a Thunderbolt 4 Mac:** Set up offers it when it applies, and guides you
    through it step by step ([what it does and costs](docs/tb4-rdma-unlock.md)).
 
+**Everyday use: the robot in the menu bar.** After installing, click the robot at the top of the
+screen. It shows whether Offivelle Cluster is running (Start, Stop, Restart), your linked Macs and
+their Thunderbolt link, the models in memory (load or unload one), which tools models may use, and
+**Update** when a new version is out. It opens at every login; the full page is one click away.
+
 macOS asks whether Offivelle Cluster may **accept incoming connections** and **find devices on your
 local network**. Click Allow for both, or your other Macs cannot reach this one.
 
@@ -100,7 +105,7 @@ are kept).
 - Keys for apps and people, each with usage counts and a switch-off button.
 - Saved chats encrypted with your password; encrypted backup and restore.
 - Plan work for later (overnight); notifications on the Mac and, if you want, your phone (ntfy).
-- Use it from anywhere through Tailscale; plug-ins; a menu-bar icon.
+- Use it from anywhere through Tailscale; plug-ins; a menu-bar app to start, stop and update it.
 
 ## Set up a Mac, in more detail
 
@@ -157,7 +162,7 @@ default puts a model on whichever of your Macs has the most free memory.
   crawling. Both are AGPL programs Offivelle Cluster only talks to; none of their code ships with it.
 - **English voice for reading aloud:** Kokoro needs spaCy's small English model in the engine.
 - **Access from anywhere:** pair your phone through Tailscale. Step by step: [Tailscale guide](docs/tailscale-guide.md), or Settings, Use from anywhere.
-- **Menu-bar icon:** `cluster menubar` (needs the Xcode command line tools).
+- **Menu-bar app:** the installer adds it; `cluster menubar` puts it back (needs the Xcode command line tools).
 
 ## Safety
 
