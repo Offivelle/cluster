@@ -69,6 +69,13 @@ def test_versions_compare_as_numbers():
     assert updater.version_of(WHEEL) == "9.9.9" and updater.version_of("orchard_mlx-1.0-py3-none-any.whl") is None
 
 
+def test_a_failed_check_tries_again_within_the_hour_not_six_hours_later():
+    # A deploy in progress or a short network cut must not leave "failed" on the menu for six hours.
+    assert updater.next_check("failed") <= 3600 < updater.next_check("current")
+    assert updater.next_check("waiting") == updater.RETRY_BUSY
+    assert updater.next_check("current") == updater.next_check("source") == updater.CHECK_EVERY
+
+
 def test_the_download_must_match_the_signed_checksum(tmp_path, monkeypatch):
     private, public = keypair()
     monkeypatch.setattr(release, "PUBLIC_KEY", public)

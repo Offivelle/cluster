@@ -173,7 +173,8 @@ default puts a model on whichever of your Macs has the most free memory.
 - **Access from anywhere:** pair your phone through Tailscale. Step by step: [Tailscale guide](docs/tailscale-guide.md), or Settings, Use from anywhere.
 - **Menu-bar app:** the installer adds it; `cluster menubar` puts it back.
 - **Cable speed:** `cluster link` measures each linked Mac (one stream and four at once, round trip)
-  and names the network service whose MTU to raise when that would help.
+  and warns, naming the network service, when a raised MTU does not cross the cable whole. The
+  standard MTU of 1500 is right: 9000 measured no faster between two Macs.
 
 ## Safety
 

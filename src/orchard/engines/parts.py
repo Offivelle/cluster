@@ -4,6 +4,11 @@ The chat engine (omlx) and four of its pieces are published only as git sources,
 more only as source that needs building. scripts/build-parts.sh builds them into wheels once;
 each release serves them from <site>/parts/, and an install takes them from there, checked
 against the checksums below, instead of cloning and compiling on the Mac.
+
+The website keeps the parts forever at downloads.offivelle.com/cluster/parts/ (<site>/parts/
+redirects there), because every release already out pins each checksum. A part rebuilt with
+different bytes must therefore get a new file name (a new version, or a build tag such as
+-1- in the wheel name): the deploy refuses a different file under a name already published.
 """
 
 from __future__ import annotations

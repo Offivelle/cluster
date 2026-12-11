@@ -3,6 +3,10 @@
 The route to the other Mac's address names the network interface that carries it (en4, say),
 and System Settings calls that interface by a service name of its own ("Thunderbolt Bridge" on
 most Macs, but not all: one Mac here calls it "EXO Thunderbolt 3"). Advice names that service.
+
+There is no advice to raise the MTU: measured between two Macs, 9000 was no faster than 1500.
+What is worth saying is when a big MTU does not cross the cable whole (one Mac set to 9000 and
+the other not, say), because then copies can stall.
 """
 
 from __future__ import annotations
@@ -10,7 +14,7 @@ from __future__ import annotations
 import re
 import subprocess
 
-JUMBO = 9000  # the MTU a direct Thunderbolt link should use: 1500 makes every packet tiny
+STANDARD = 1500  # the MTU every Mac starts with
 
 
 def _out(run, *cmd: str) -> str:
@@ -46,12 +50,20 @@ def ping(ip: str, run=subprocess.run) -> dict | None:
     return {"min": float(found.group(1)), "avg": float(found.group(2))} if found else None
 
 
-def advice(service: str | None, mtu: int | None) -> list[str]:
+def crosses_whole(ip: str, mtu: int, run=subprocess.run) -> bool:
+    """Does one packet of ``mtu`` bytes reach ``ip`` without being split (ping that may not fragment)?"""
+    found = re.search(r"(\d+) packets received", _out(run, "ping", "-D", "-c", "1", "-t", "2",
+                                                       "-s", str(mtu - 28), ip))
+    return bool(found and int(found.group(1)) > 0)
+
+
+def advice(service: str | None, mtu: int | None, ip: str = "", run=subprocess.run) -> list[str]:
     tips = []
-    if mtu is not None and mtu < JUMBO:
+    if mtu is not None and mtu > STANDARD and ip and not crosses_whole(ip, mtu, run):
         where = f"“{service}”" if service else "the Thunderbolt connection"
-        tips.append(f"Set the MTU of {where} to {JUMBO} on both Macs: System Settings, Network, {where}, "
-                    f"Details, Hardware, MTU: Custom, {JUMBO}. It is now {mtu}, which keeps every packet small.")
+        tips.append(f"Packets of {mtu} bytes do not cross this cable whole (the other Mac may use a smaller MTU), "
+                    f"which can make copies stall. Set the MTU of {where} back to {STANDARD} on both Macs: "
+                    f"System Settings, Network, {where}, Details, Hardware, MTU: Standard ({STANDARD}).")
     return tips
 
 
@@ -61,4 +73,4 @@ def describe(ip: str, run=subprocess.run) -> dict:
     service = service_for(device, run) if device else None
     mtu = mtu_of(device, run) if device else None
     return {"address": ip, "interface": device, "service": service, "mtu": mtu,
-            "ping_ms": ping(ip, run), "advice": advice(service, mtu)}
+            "ping_ms": ping(ip, run), "advice": advice(service, mtu, ip, run)}

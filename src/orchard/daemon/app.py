@@ -288,7 +288,7 @@ def create_app(peer_transport=None, router=route_peer, hub_fetch=default_hub_fet
                         await update_now(automatic=True)
                     except Exception:
                         pass  # the next check tries again
-                await asyncio.sleep(updater.RETRY_BUSY if update_state["state"] == "waiting" else updater.CHECK_EVERY)
+                await asyncio.sleep(updater.next_check(update_state["state"]))
 
         scheduler = asyncio.create_task(run_schedule())
         updates_task = asyncio.create_task(run_updates())

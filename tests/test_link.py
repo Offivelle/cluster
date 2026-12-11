@@ -28,18 +28,34 @@ def fake_run(cmd, **kw):
     return type("R", (), {"stdout": out})()
 
 
-def test_the_advice_names_the_service_that_carries_the_route_not_a_fixed_name():
+def with_mtu(mtu, big_packets_cross=True):
+    """This Mac's cable at ``mtu``; a ping that may not fragment crosses whole or not at all."""
+    def run(cmd, **kw):
+        if cmd[0] == "ifconfig":
+            return type("R", (), {"stdout": IFCONFIG.replace("mtu 1500", f"mtu {mtu}")})()
+        if cmd[0] == "ping" and "-D" in cmd:
+            got = 1 if big_packets_cross else 0
+            return type("R", (), {"stdout": f"1 packets transmitted, {got} packets received\n"})()
+        return fake_run(cmd)
+    return run
+
+
+def test_the_path_names_the_service_that_carries_the_route_not_a_fixed_name():
     found = link.describe("169.254.1.2", fake_run)
     assert found["interface"] == "en4" and found["service"] == "EXO Thunderbolt 3" and found["mtu"] == 1500
     assert found["ping_ms"] == {"min": 0.175, "avg": 0.55}
-    [tip] = found["advice"]
-    assert "“EXO Thunderbolt 3”" in tip and "9000" in tip and "Thunderbolt Bridge" not in tip
 
 
-def test_no_advice_once_the_mtu_is_9000():
-    jumbo = lambda cmd, **kw: type("R", (), {"stdout": IFCONFIG.replace("mtu 1500", "mtu 9000")})() \
-        if cmd[0] == "ifconfig" else fake_run(cmd)
-    assert link.describe("169.254.1.2", jumbo)["advice"] == []
+def test_no_advice_to_raise_the_mtu():
+    # Measured on two Macs: MTU 9000 was no faster than 1500 (13 against 12-13 Gbit/s in one stream).
+    assert link.describe("169.254.1.2", fake_run)["advice"] == []
+    assert link.describe("169.254.1.2", with_mtu(9000))["advice"] == []
+
+
+def test_a_big_mtu_the_cable_does_not_carry_whole_is_named_with_the_fix():
+    # Seen here: both Macs said 9000, but nothing over 8212 bytes crossed, which can stall copies.
+    [tip] = link.describe("169.254.1.2", with_mtu(9000, big_packets_cross=False))["advice"]
+    assert "“EXO Thunderbolt 3”" in tip and "1500" in tip and "Thunderbolt Bridge" not in tip
 
 
 def test_measure_times_one_stream_and_four_from_the_other_mac(env, monkeypatch):

@@ -19,6 +19,12 @@ from orchard import config, release
 CHECK_EVERY = 6 * 3600   # seconds between checks
 FIRST_CHECK = 120        # after the service starts
 RETRY_BUSY = 600         # a model was answering: look again this much later
+RETRY_FAILED = 3600      # the website could not be read, or a release was refused: try again sooner
+
+
+def next_check(state: str) -> int:
+    """Seconds until the service looks for a new release again, after a check that ended in `state`."""
+    return {"waiting": RETRY_BUSY, "failed": RETRY_FAILED}.get(state, CHECK_EVERY)
 
 
 class UpdateError(RuntimeError):

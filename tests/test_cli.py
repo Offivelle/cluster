@@ -171,6 +171,15 @@ def test_service_uninstall_when_not_installed(home, monkeypatch, capsys):
 
 
 def test_engine_install_builds_both_engines(home, tmp_path, monkeypatch, capsys):
+    from orchard.engines import gguf
+    from orchard.node import metrics
+    from orchard.tools import kits
+
+    # Only the two engines are under test: the extras ("all" adds them) would download for real
+    # (the tool kits hold the real subprocess.run), which made this test slow and flaky.
+    monkeypatch.setattr(metrics, "install_macmon", lambda engines: engines / "macmon")
+    monkeypatch.setattr(gguf, "find_server", lambda: "/usr/local/bin/llama-server")
+    monkeypatch.setattr(kits, "install_missing", lambda **kw: [])
     ran = []
     monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or type("R", (), {"returncode": 0})())
     assert cli.main(["engine", "install", "all"]) == 0

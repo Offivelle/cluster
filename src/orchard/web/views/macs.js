@@ -1,5 +1,5 @@
 // Macs: each Mac's hardware and health in plain words.
-import { el, store, macs, size, live, sparkline, duration, modelShort, library, post, toast, refresh, jobVerb } from "/app.js";
+import { el, get, store, macs, size, live, sparkline, duration, modelShort, library, post, toast, refresh, jobVerb } from "/app.js";
 import { splitDiagram, connectionDiagram } from "/views/diagram.js";
 
 // Models in a Mac's memory, each with a Free memory button; and what the Mac is working on.
@@ -81,7 +81,34 @@ function plain(value, good, words) {
   return el("span", { class: "tag " + cls }, words || value || "unknown");
 }
 
+// The cable to another Mac: measured on request (it takes about 10 seconds), kept while the page redraws.
+const measured = {};  // url -> {busy} | {result} | {error}
+let onThisMac = false;
+
+function linkSpeed(mac, redraw) {
+  const m = measured[mac.url] || {};
+  const measure = async () => {
+    measured[mac.url] = { busy: true }; redraw();
+    try { measured[mac.url] = { result: await post("/api/link/measure", { node: mac.url }) }; }
+    catch (err) { measured[mac.url] = { error: err.message }; }
+    redraw();
+  };
+  const button = label => onThisMac ? el("button", { class: "btn quiet small", type: "button", onclick: measure }, label) : null;
+  if (m.busy) return el("span", { class: "muted" }, "Measuring, about 10 seconds…");
+  if (m.error) return [el("span", { style: "color:var(--rose)" }, m.error), " ", button("Try again")];
+  if (!m.result) return onThisMac ? button("Measure") : el("span", { class: "muted" }, "Measure it on the Mac itself");
+  const r = m.result;
+  const speed = r.one_stream_gbps != null
+    ? r.one_stream_gbps + " Gbit/s, " + r.four_streams_gbps + " Gbit/s with four copies at once"
+    : (r.note || "not measured");
+  const path = [r.service ? "through “" + r.service + "”" : null, r.ping_ms ? "round trip " + r.ping_ms.min + " ms" : null].filter(Boolean).join(", ");
+  return el("div", {}, el("div", {}, speed, " ", button("Again")),
+    path ? el("div", { class: "small muted" }, path) : null,
+    ...(r.advice || []).map(tip => el("p", { class: "small", style: "color:var(--ember);margin:6px 0 0" }, tip)));
+}
+
 export async function render(root) {
+  get("/api/settings").then(s => { onThisMac = !!s.this_mac; draw(); }).catch(() => {});
   const grid = el("div", { class: "macs" });
   const together = el("section", { class: "panel together", hidden: true });
   root.append(el("div", { class: "page wide" },
@@ -130,6 +157,7 @@ export async function render(root) {
         el("dl", { class: "facts-grid" },
           el("dt", {}, "Thunderbolt"), el("dd", {}, hw.thunderbolt_generation ? String(hw.thunderbolt_generation) : "unknown"),
           el("dt", {}, "Connected to"), el("dd", {}, links.join(", ") || "nothing"),
+          mac.self ? null : el("dt", {}, "Cable speed"), mac.self ? null : el("dd", {}, linkSpeed(mac, draw)),
           el("dt", {}, "Fast link (RDMA)"), el("dd", {}, rdma.active_devices && rdma.active_devices.length
             ? plain("ok", "ok", hw.thunderbolt_generation === 4 ? "Active (Thunderbolt 4, unlocked)" : "Active")
             : rdma.capable ? plain("x", "ok", "Possible, not active")

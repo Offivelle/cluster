@@ -231,3 +231,10 @@ def test_the_app_icon_is_served_and_linked(client):
         assert client.get(bad).status_code == 404, bad
     shell = (WEB / "index.html").read_text()
     assert 'rel="icon"' in shell and 'rel="apple-touch-icon"' in shell
+
+
+def test_the_page_has_the_update_switch_and_measures_the_cable_not_only_the_menu_bar():
+    settings = (WEB / "views" / "settings.js").read_text()
+    assert '"/api/update"' in settings and '"/api/update/now"' in settings
+    assert "Install new versions by itself" in settings
+    assert '"/api/link/measure"' in (WEB / "views" / "macs.js").read_text()

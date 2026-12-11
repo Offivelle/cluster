@@ -30,6 +30,46 @@ const panel = (title, text, ...children) => el("section", { class: "panel" }, el
 const code = text => el("div", { class: "code" }, text);
 const clear = node => { node.replaceChildren(); return node; };
 
+// Offivelle Cluster itself: the version here, and whether it installs new versions by itself.
+const UPDATE_WORDS = {
+  idle: "Looks for a new version a few minutes after the Mac starts, then every 6 hours.",
+  checking: "Looking for a new version…", current: "This is the newest version.",
+  updating: null, waiting: null, failed: null,
+  source: "This copy runs from its project folder, so it is updated with git, not here.",
+};
+
+async function appUpdates() {
+  const [u, settings] = await Promise.all([get("/api/update"), get("/api/settings")]);
+  const section = panel("Offivelle Cluster updates", null);
+  const draw = u => {
+    const state = el("p", { class: "small" + (u.state === "failed" ? "" : " muted"), style: u.state === "failed" ? "color:var(--rose)" : null },
+      u.message || UPDATE_WORDS[u.state] || "");
+    const head = el("p", {}, "Version " + u.version + (u.latest && u.latest !== u.version ? ". Newest: " + u.latest + "." : "."));
+    if (!settings.this_mac) {
+      section.replaceChildren(el("h2", {}, "Offivelle Cluster updates"), head, state,
+        el("p", { class: "small muted" }, "Updates are changed on the Mac itself."));
+      return;
+    }
+    const box = el("input", { type: "checkbox", checked: u.auto, disabled: !u.can });
+    box.addEventListener("change", async () => {
+      try { draw(await post("/api/update", { auto: box.checked }));
+            toast(box.checked ? "New versions install by themselves." : "New versions wait until you update."); }
+      catch (err) { toast(err.message, true); box.checked = !box.checked; }
+    });
+    const now = el("button", { class: "btn", type: "button", disabled: !u.can || u.state === "updating" || u.state === "checking", onclick: async () => {
+      now.disabled = true; state.textContent = "Looking for a new version…";
+      try { draw(await post("/api/update/now", {})); } catch (err) { toast(err.message, true); now.disabled = false; }
+    } }, "Update now");
+    section.replaceChildren(el("h2", {}, "Offivelle Cluster updates"), head,
+      el("label", { class: "row", style: "gap:10px;cursor:pointer" }, box,
+        el("span", {}, "Install new versions by itself, when no model is busy")),
+      el("p", { class: "small muted" }, "Only versions signed by Offivelle are installed. The service restarts for about a minute; models and settings stay."),
+      el("div", { class: "row", style: "margin-top:8px" }, now), state);
+  };
+  draw(u);
+  return section;
+}
+
 const PAGES = {
   async apps(body) {
     const [connect, settings, keys] = await Promise.all([get("/api/connect"), get("/api/settings"), get("/api/app-keys")]);
@@ -130,7 +170,7 @@ const PAGES = {
   async upkeep(body) {
     const updates = el("div", {});
     const space = el("div", {});
-    body.append(
+    body.append(await appUpdates(),
       panel("Model updates", "Checks Hugging Face for newer versions of the models you installed from there.",
         el("button", { class: "btn", type: "button", onclick: async e => {
           e.currentTarget.disabled = true; updates.replaceChildren(el("p", { class: "small muted" }, "Asking Hugging Face…"));
