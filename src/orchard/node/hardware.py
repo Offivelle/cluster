@@ -198,9 +198,14 @@ def detect() -> dict:
     ports = parse_thunderbolt(tb_json)
     from orchard.node.interfaces import port_links
 
-    links = port_links(_run("networksetup", "-listallhardwareports"), _run("ifconfig"))
+    from orchard.node.interfaces import ports_without_network
+
+    hardware_ports, ifconfig = _run("networksetup", "-listallhardwareports"), _run("ifconfig")
+    links = port_links(hardware_ports, ifconfig)
     ports = [replace(p, device=links.get(p.receptacle, (None, None))[0],
                      address=links.get(p.receptacle, (None, None))[1]) for p in ports]
+    no_network = {number for number, _, _ in
+                  ports_without_network(hardware_ports, _run("networksetup", "-listnetworkserviceorder"), ifconfig)}
     rdma = rdma_status(
         parse_rdma_ctl(_run("rdma_ctl", "status")), parse_ibv_devinfo(_run("ibv_devinfo")), ports
     )
@@ -212,5 +217,7 @@ def detect() -> dict:
         "gpu_memory_estimated": estimated,
         "thunderbolt_generation": thunderbolt_generation(ports),
         "thunderbolt_ports": [p.__dict__ for p in ports],
+        # Ports with a cable in but no network connection in macOS: nothing crosses them.
+        "cable_without_network": sorted(p.receptacle for p in ports if p.connected and p.receptacle in no_network),
         "rdma": rdma.__dict__ | {"active_devices": list(rdma.active_devices)},
     }

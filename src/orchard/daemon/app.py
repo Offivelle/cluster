@@ -1444,6 +1444,23 @@ def create_app(peer_transport=None, router=route_peer, hub_fetch=default_hub_fet
         await asyncio.to_thread(subprocess.run, ["open", "-a", "Terminal", str(script)], check=False)
         return JSONResponse({"opened": step})
 
+    @app.post("/api/cable/fix")
+    async def api_cable_fix(request: Request) -> JSONResponse:
+        """A cable in a port macOS gives no network connection: open Terminal with the fix (it needs the password)."""
+        if not from_this_mac(request):
+            return _error("fix the cable's network at the Mac itself", 403)
+        from orchard.node import interfaces
+
+        missing = await asyncio.to_thread(interfaces.current_ports_without_network)
+        if not missing:
+            return JSONResponse({"opened": False})
+        script = config.config_dir() / "cable-network.command"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text(interfaces.cable_fix_script(missing))
+        script.chmod(0o700)
+        await asyncio.to_thread(subprocess.run, ["open", "-a", "Terminal", str(script)], check=False)
+        return JSONResponse({"opened": True, "ports": [number for number, _, _ in missing]})
+
     @app.post("/api/fastlink/xcode")
     async def api_fastlink_xcode(request: Request) -> JSONResponse:
         """Apple's developer tools (to build the helper): macOS shows its own install window."""

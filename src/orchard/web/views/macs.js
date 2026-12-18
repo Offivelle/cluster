@@ -107,6 +107,24 @@ function linkSpeed(mac, redraw) {
     ...(r.advice || []).map(tip => el("p", { class: "small", style: "color:var(--ember);margin:6px 0 0" }, tip)));
 }
 
+// A cable plugged into a port that macOS gives no network connection: nothing crosses it.
+function cableWarning() {
+  const self = macs().find(m => m.self && m.reachable);
+  const ports = (self && self.node.hardware && self.node.hardware.cable_without_network) || [];
+  if (!ports.length) return null;
+  const fix = async () => {
+    try {
+      const r = await post("/api/cable/fix", {});
+      toast(r.opened ? "Terminal is open: type this Mac's password there." : "Nothing to fix now: the cable has its network connection.");
+    } catch (err) { toast(err.message, true); }
+  };
+  return el("div", { class: "row", style: "margin:10px 0 14px;gap:10px;align-items:flex-start" },
+    el("p", { class: "small grow", style: "color:var(--ember);margin:0" },
+      "The cable in this Mac's Thunderbolt port " + ports.join(", ") + " has no network connection in macOS, so nothing crosses it. " +
+      (onThisMac ? "Fix adds it back; Terminal asks for this Mac's password once." : "Fix it on this Mac itself.")),
+    onThisMac ? el("button", { class: "btn small", type: "button", onclick: fix }, "Fix") : null);
+}
+
 export async function render(root) {
   get("/api/settings").then(s => { onThisMac = !!s.this_mac; draw(); }).catch(() => {});
   const grid = el("div", { class: "macs" });
@@ -142,7 +160,8 @@ export async function render(root) {
     grid.replaceChildren(...macs().map(mac => {
       if (!mac.reachable) {
         return el("section", { class: "panel mac" }, el("h2", {}, el("span", { class: "mac-dot down" }), mac.fullName),
-          el("p", {}, "Not reachable. Is it awake, connected by the Thunderbolt cable, and running Offivelle Cluster? (" + mac.error + ")"));
+          el("p", {}, "Not reachable. Is it awake, connected by the Thunderbolt cable, and running Offivelle Cluster? (" + mac.error + ")"),
+          cableWarning());
       }
       const hw = mac.node.hardware || {}, health = mac.node.health || {}, rdma = hw.rdma || {};
       const links = (hw.thunderbolt_ports || []).filter(p => p.connected).map(p => (p.peer_name || "a device") + " at " + p.speed_gbps + " Gb/s");
@@ -150,6 +169,7 @@ export async function render(root) {
       return el("section", { class: "panel mac" },
         el("h2", {}, el("span", { class: "mac-dot on" }), mac.fullName, mac.self ? el("span", { class: "tag" }, "this Mac") : null),
         el("p", {}, (hw.chip || "") + ", macOS " + (hw.macos || "?")),
+        mac.self ? cableWarning() : null,
         memoryBar(hw),
         liveBlock(mac),
         memoryList(mac),

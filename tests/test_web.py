@@ -238,3 +238,26 @@ def test_the_page_has_the_update_switch_and_measures_the_cable_not_only_the_menu
     assert '"/api/update"' in settings and '"/api/update/now"' in settings
     assert "Install new versions by itself" in settings
     assert '"/api/link/measure"' in (WEB / "views" / "macs.js").read_text()
+
+
+def test_a_cable_with_no_network_is_fixed_in_terminal_and_only_what_is_missing(client, monkeypatch):
+    from orchard.node import interfaces
+    opened = []
+    monkeypatch.setattr(daemon.subprocess, "run", lambda cmd, **kw: opened.append(cmd) or type("R", (), {"returncode": 0})())
+    monkeypatch.setattr(interfaces, "current_ports_without_network", lambda: [])
+    assert client.post("/api/cable/fix", json={}).json() == {"opened": False}
+    assert opened == []
+    monkeypatch.setattr(interfaces, "current_ports_without_network", lambda: [("1", "en2", None)])
+    assert client.post("/api/cable/fix", json={}).json() == {"opened": True, "ports": ["1"]}
+    (cmd,) = opened
+    assert cmd[:3] == ["open", "-a", "Terminal"]
+    assert "-createnetworkservice 'Thunderbolt 1' en2" in Path(cmd[3]).read_text()
+
+
+def test_the_cable_fix_runs_only_from_the_mac_itself(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ORCHARD_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setattr(daemon, "detect_hardware", lambda: {})
+    other = TestClient(daemon.create_app(engine=FakeEngine()), base_url="http://127.0.0.1:7420",
+                       client=("169.254.9.9", 5))
+    assert other.post("/api/cable/fix", json={}).status_code in (401, 403)
